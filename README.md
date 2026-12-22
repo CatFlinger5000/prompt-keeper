@@ -6,6 +6,8 @@ A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview) for t
 
 It works in the terminal, the desktop app and the VS Code extension.
 
+**This is a beta (0.1 beta 1).** It is tested, but new: keep a backup with `/p-export`, and please [report what breaks](https://github.com/CatFlinger5000/prompt-keeper/issues).
+
 ![The Prompts pane: a searchable list of saved prompts, and the form that fills in a prompt's blanks](docs/pane.png)
 
 ## Install

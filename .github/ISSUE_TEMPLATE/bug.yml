@@ -34,6 +34,6 @@ body:
     attributes:
       label: Versions
       description: From `claude --version` and `claude plugin list`
-      placeholder: Claude Code 2.1.354, Prompt Keeper 1.0.0
+      placeholder: Claude Code 2.1.354, Prompt Keeper 0.1.0-beta.1
     validations:
       required: true

@@ -1,7 +1,7 @@
 {
   "name": "prompt-keeper",
   "displayName": "Prompt Keeper",
-  "version": "1.0.0",
+  "version": "0.1.0-beta.1",
   "description": "Save the prompts you repeat, fill in what changes, and put them in the prompt box from a slash command, a pane or a right-click.",
   "author": {
     "name": "CatFlinger5000",
