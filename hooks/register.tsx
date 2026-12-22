@@ -366,7 +366,7 @@ export const register: Register = on => {
     return sent
   })
 
-  on('ui.render', { component: 'Pane', requestId: 'prompt-library' }, ($, e) =>
+  on('ui.render', { component: 'Pane', requestId: 'prompt-keeper' }, ($, e) =>
     drawPane($, e),
   )
 

@@ -11,17 +11,23 @@ permissions:
 
 jobs:
   check:
+    name: ${{ matrix.os }}, Claude Code ${{ matrix.claude }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        claude: [latest]
+        include:
+          # The oldest version plugin.json allows.
+          - os: ubuntu-latest
+            claude: 2.1.339
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-      - run: npm install --global @anthropic-ai/claude-code
+          node-version: 24
+      - run: npm install --global @anthropic-ai/claude-code@${{ matrix.claude }}
       - run: claude plugin validate --strict .
       - run: claude plugin test .

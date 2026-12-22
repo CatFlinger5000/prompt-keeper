@@ -62,7 +62,7 @@ export async function openPane($: EngineInterface): Promise<boolean> {
  */
 export async function focusOn($: EngineInterface, key: string): Promise<void> {
   try {
-    await $.ui.focus({ requestId: 'prompt-library', key })
+    await $.ui.focus({ requestId: 'prompt-keeper', key })
   } catch {
     // The pane still works by mouse and by Tab.
   }

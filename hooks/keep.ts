@@ -26,8 +26,6 @@ import { getLibrary, getPrefs, setLibrary, setPrefs, setProject } from './state'
 
 const LIBRARY = 'library'
 const PREFS = 'prefs'
-/** Where 0.1.0 kept its list. It is read once and never written or removed. */
-const OLD_LIST = 'prompts'
 const DAMAGED = 'library-damaged'
 
 const TRIES = 8
@@ -38,18 +36,14 @@ const MAX_COMMANDS = 100
 export const reason = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
-/** Loads the library into this session, moving 0.1.0's list over the first time. */
+/** Loads the library into this session. */
 export async function load($: EngineInterface): Promise<PromptLibrary> {
   const now = await $.clock.now()
   const kept = await $.store.get(LIBRARY)
-  const old = kept === undefined ? await $.store.get(OLD_LIST) : undefined
-  const opened = openLibrary(kept, old, now)
-  if (kept === undefined && opened.library.prompts.length > 0) {
-    await $.store.set(LIBRARY, opened.library, { ifVersion: 0 })
-  }
-  await setLibrary($, () => opened.library)
+  const { library } = openLibrary(kept, now)
+  await setLibrary($, () => library)
 
-  return opened.library
+  return library
 }
 
 /**
@@ -64,8 +58,7 @@ export async function change(
   const now = await $.clock.now()
   for (let tried = 0; tried < TRIES; tried++) {
     const held = await $.store.get(LIBRARY, { isVersioned: true })
-    const old = held.value === undefined ? await $.store.get(OLD_LIST) : undefined
-    const opened = openLibrary(held.value, old, now)
+    const opened = openLibrary(held.value, now)
     if (opened.isNewer) {
       throw new Error(
         'a newer version of this mod saved the library; update the mod first',
@@ -433,7 +426,7 @@ export async function takeOut($: EngineInterface, typed: string): Promise<string
     const folder = home === '' ? await $.session.cwd() : home
     for (let number = 1; number <= 50; number++) {
       const end = number === 1 ? '' : `-${number}`
-      const file = join(folder, `prompt-library-${localDate(now)}${end}.json`)
+      const file = join(folder, `prompt-keeper-${localDate(now)}${end}.json`)
       if (await writeNew($, file, backup)) {
         return `Saved ${count(from.prompts.length, 'prompt')} to ${file}.`
       }

@@ -22,7 +22,7 @@ export type TrashedPrompt = { prompt: SavedPrompt; deletedAt: number }
 
 /** What the mod keeps between sessions, under the store's `library` key. */
 export type PromptLibrary = {
-  schema: 2
+  schema: 1
   prompts: SavedPrompt[]
   trash: TrashedPrompt[]
 }
@@ -111,7 +111,7 @@ export type PromptFilter = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'prompt-library': {
+    'prompt-keeper': {
       library: Shaped<PromptLibrary>
       project: Shaped<ProjectPrompt[]>
       prefs: Shaped<PromptPrefs>

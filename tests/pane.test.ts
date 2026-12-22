@@ -6,9 +6,9 @@ import { NOW, ROOT, stage } from './stage'
 
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 const PANE = {
-  plugin: 'prompt-library',
+  plugin: 'prompt-keeper',
   component: 'Pane',
-  requestId: 'prompt-library',
+  requestId: 'prompt-keeper',
   props: {
     title: 'Prompts',
     isFocused: true,
@@ -33,7 +33,7 @@ const one = (name: string, text: string, more: object = {}) => ({
   ...more,
 })
 const LIBRARY = {
-  schema: 2,
+  schema: 1,
   prompts: [
     one('clean-up', 'Tidy the code.', { tags: ['style'], uses: 3, usedAt: NOW - 500 }),
     one('explain', 'Explain {{what}} in {{tone=plain}} words, {{size:short|long}}.'),
@@ -184,6 +184,7 @@ for (const surface of SURFACES) {
 
     test('a deleted prompt waits in the trash', async ($, on) => {
       const { ui, has, names, kept } = await open($, on, surface)
+      expect(await ui.find({ key: 'trash' })).toBeUndefined()
       await ui.press({ key: 'edit:explain' })
       await ui.press({ key: 'delete' })
       expect(await names()).toEqual(['look', 'clean-up'])
@@ -208,6 +209,7 @@ for (const surface of SURFACES) {
       const { so, ui, type, enter, has, names } = await open($, on, surface)
       await ui.press({ key: 'use:explain' })
       expect((await ui.find({ type: 'Input', text: '' }))?.props['label']).toBe('what')
+      expect(await has(/^Explain \{\{what\}\} in/)).toBe(true)
       await ui.press({ key: 'insert' })
       expect(await has('Still empty: what')).toBe(true)
       const size = (await ui.find({ type: 'Select' }))?.key ?? ''
@@ -340,7 +342,7 @@ test('the home screen gets a small view', async ($, on) => {
 })
 
 const BAR = {
-  plugin: 'prompt-library',
+  plugin: 'prompt-keeper',
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
@@ -365,13 +367,13 @@ test('pinned prompts can stand above the prompt box', async ($, on) => {
     expect(so.box.text).toBe('What is wrong here?\nthis text')
     expect(await ui.find({ key: 'bar:clean-up' })).toBeUndefined()
     await ui.press({ key: 'bar-more' })
-    expect(so.opened.at(-1)).toBe('prompt-library')
+    expect(so.opened.at(-1)).toBe('prompt-keeper')
     await ui.unmount()
   }
 })
 
 const MENU = {
-  plugin: 'prompt-library',
+  plugin: 'prompt-keeper',
   surface: 'desktop',
   component: 'ContextMenu',
 } as const

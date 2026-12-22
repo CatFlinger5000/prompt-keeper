@@ -59,7 +59,12 @@ export const stage = (on: On, kept: Kept = {}): Stage => {
     race: undefined,
   }
   for (const [key, value] of Object.entries(kept)) {
-    so.write(key, value)
+    // `prompts` is short for a library that holds just those.
+    if (key === 'prompts') {
+      so.write('library', { schema: 1, prompts: value, trash: [] })
+    } else {
+      so.write(key, value)
+    }
   }
   on('store.get', (_, e) => {
     const held = so.kept.get(e.key)

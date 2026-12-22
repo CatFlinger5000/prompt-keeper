@@ -1,21 +1,12 @@
-# Prompt Library
+# Prompt Keeper
 
-A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview) that keeps the prompts you use again and again. Save one under a short name, leave blanks in it for the parts that change, and put it in the prompt box with a slash command, a pane, a right-click or two semicolons.
+![Prompt Keeper: save the prompts you repeat, fill in what changes](docs/banner.png)
+
+A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview) for the prompts you type again and again. Save one under a short name and leave blanks in it for the parts that change. Then put it in the prompt box with a slash command, a pane, a right-click or two semicolons.
 
 It works in the terminal, the desktop app and the VS Code extension.
 
-```
-[ New prompt ] [ Import and export ] [ Settings ] [ Trash (0) ]
-Search: name, word or #tag
-Tag: any ▾  Sort: by name ▾
-
-[ ★ review-changes ]                             [ Send ] [ Edit ]
-Careful review of the work on this branch  #review
-[ fix-bug ]                                      [ Send ] [ Edit ]
-Find the cause, prove it, then fix it  #debugging
-[ write-tests ]                                  [ Send ] [ Edit ]
-Tests for one part of the code  #testing
-```
+![The Prompts pane: a searchable list of saved prompts, and the form that fills in a prompt's blanks](docs/pane.png)
 
 ## Install
 
@@ -24,18 +15,30 @@ You need Claude Code 2.1.339 or later.
 **In a Claude Code terminal session:**
 
 ```
-/plugin install prompt-library --marketplace CatFlinger5000/claude-prompt-library
+/plugin install prompt-keeper --marketplace CatFlinger5000/prompt-keeper
 ```
 
 **From a shell:**
 
 ```bash
-claude plugin install prompt-library --marketplace CatFlinger5000/claude-prompt-library
+claude plugin install prompt-keeper --marketplace CatFlinger5000/prompt-keeper
 ```
 
-**In the desktop app:** click **+** next to the prompt box, then **Plugins** and **Add marketplace**. Enter `CatFlinger5000/claude-prompt-library` and add the plugin.
+**In the desktop app:** click **+** next to the prompt box, then **Plugins** and **Add marketplace**. Enter `CatFlinger5000/prompt-keeper` and add the plugin.
 
 Then type `/prompts`. An empty library offers six starter prompts to try.
+
+### Update or remove it
+
+```bash
+claude plugin update prompt-keeper@prompt-keeper
+```
+
+Run `/p-export` before you remove it, so you have a backup of your prompts:
+
+```bash
+claude plugin uninstall prompt-keeper@prompt-keeper
+```
 
 ## Use it
 
@@ -117,7 +120,6 @@ The file's name is the prompt's name. A project's prompts only ever go in the pr
 - They are **plain text**, so don't save passwords or keys in them. The mod warns you when a prompt looks like it holds one.
 - It reads files only from `.claude/prompts` in your project and from what you import: the path you give, or your `.claude/commands` folders. It writes files only when you export, and never over a file that is already there.
 - Two sessions can save at the same moment without losing either change.
-- Make a backup with `/p-export` before you uninstall.
 
 ## Good to know
 
@@ -129,8 +131,8 @@ The file's name is the prompt's name. A project's prompts only ever go in the pr
 ## Work on it
 
 ```bash
-git clone https://github.com/CatFlinger5000/claude-prompt-library
-cd claude-prompt-library
+git clone https://github.com/CatFlinger5000/prompt-keeper
+cd prompt-keeper
 claude --plugin-dir .              # try it
 claude plugin test .               # run the tests
 claude plugin validate --strict .  # check it
@@ -145,8 +147,8 @@ claude plugin validate --strict .  # check it
 | `hooks/blanks.ts`, `hooks/library.ts`, `hooks/files.ts` | The rules, with nothing of Claude Code in them |
 | `tests/` | Tests, with a stand-in for Claude Code in `stage.ts` |
 
-Found a problem? [Open an issue](https://github.com/CatFlinger5000/claude-prompt-library/issues).
+Found a problem? [Open an issue](https://github.com/CatFlinger5000/prompt-keeper/issues). For a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). This is a community project, not made or endorsed by Anthropic.

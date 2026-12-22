@@ -1,14 +1,18 @@
 {
-  "name": "prompt-library",
-  "displayName": "Prompt Library",
+  "name": "prompt-keeper",
+  "displayName": "Prompt Keeper",
   "version": "1.0.0",
-  "description": "Save the prompts you use often, fill in their blanks, and put them in the prompt box with a slash command, a pane or a right-click.",
+  "description": "Save the prompts you repeat, fill in what changes, and put them in the prompt box from a slash command, a pane or a right-click.",
   "author": {
     "name": "CatFlinger5000",
     "url": "https://github.com/CatFlinger5000"
   },
-  "homepage": "https://github.com/CatFlinger5000/claude-prompt-library",
-  "repository": "https://github.com/CatFlinger5000/claude-prompt-library",
+  "homepage": "https://github.com/CatFlinger5000/prompt-keeper",
+  "repository": "https://github.com/CatFlinger5000/prompt-keeper",
+  "documentationUrl": "https://github.com/CatFlinger5000/prompt-keeper#readme",
+  "supportUrl": "https://github.com/CatFlinger5000/prompt-keeper/issues",
+  "privacyPolicyUrl": "https://github.com/CatFlinger5000/prompt-keeper#your-data",
+  "icon": "./.claude-plugin/icon.png",
   "license": "MIT",
   "keywords": ["prompts", "templates", "snippets", "slash-commands", "mod"],
   "engines": {

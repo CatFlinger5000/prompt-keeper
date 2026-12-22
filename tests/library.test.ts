@@ -71,18 +71,14 @@ describe('names', () => {
   })
 })
 
-describe('what 0.1.0 kept', () => {
-  const old = [
-    { name: 'clean-up', text: 'Tidy {{x}}' },
-    { name: 'review', text: 'Review' },
-    { name: 3 },
-    null,
-  ]
-
-  test('its list becomes a library', () => {
-    const { library, isDamaged } = openLibrary(undefined, old, 5)
-    expect(names(library.prompts)).toEqual(['clean-up', 'review'])
-    expect(library.prompts[0]).toEqual({
+describe('what the store may hold', () => {
+  test('a prompt with little more than a name and a text gets the rest', () => {
+    const kept = {
+      schema: 1,
+      prompts: [{ name: 'Clean up', text: 'Tidy {{x}}' }],
+      trash: [],
+    }
+    expect(openLibrary(kept, 5).library.prompts[0]).toEqual({
       name: 'clean-up',
       text: 'Tidy {{x}}',
       description: '',
@@ -94,36 +90,33 @@ describe('what 0.1.0 kept', () => {
       lastUsedAt: 0,
       versions: [],
     })
-    expect(isDamaged).toBe(false)
   })
 
   test('nothing kept is an empty library', () => {
-    expect(openLibrary(undefined, undefined, 5).library).toEqual(EMPTY)
+    expect(openLibrary(undefined, 5).library).toEqual(EMPTY)
   })
 })
 
 describe('what this version kept', () => {
   test('it reads back as it was', () => {
     const kept = remove(from(['a', 'A'], ['b', 'B', ['t']]), 'a', 9)
-    const again = openLibrary(JSON.parse(JSON.stringify(kept)), undefined, 10)
+    const again = openLibrary(JSON.parse(JSON.stringify(kept)), 10)
     expect(again).toEqual({ library: kept, isNewer: false, isDamaged: false })
   })
 
   test('a broken entry is told, and the good ones stay', () => {
     const { library, isDamaged } = openLibrary(
-      { schema: 2, prompts: [{ name: 'a', text: 'A' }, { name: 'b' }], trash: [] },
-      undefined,
+      { schema: 1, prompts: [{ name: 'a', text: 'A' }, { name: 'b' }], trash: [] },
       1,
     )
     expect(names(library.prompts)).toEqual(['a'])
     expect(isDamaged).toBe(true)
-    expect(openLibrary('what', undefined, 1).isDamaged).toBe(true)
+    expect(openLibrary('what', 1).isDamaged).toBe(true)
   })
 
   test('a later version is told', () => {
     const { library, isNewer } = openLibrary(
       { schema: 3, prompts: [{ name: 'a', text: 'A' }] },
-      undefined,
       1,
     )
     expect(isNewer).toBe(true)
@@ -132,14 +125,14 @@ describe('what this version kept', () => {
 
   test('two of one name both stay', () => {
     const twice = {
-      schema: 2,
+      schema: 1,
       prompts: [
         { name: 'a', text: '1' },
         { name: 'a', text: '2' },
       ],
       trash: [],
     }
-    expect(names(openLibrary(twice, undefined, 1).library.prompts)).toEqual(['a', 'a-2'])
+    expect(names(openLibrary(twice, 1).library.prompts)).toEqual(['a', 'a-2'])
   })
 
   test('settings that make no sense are the usual ones', () => {

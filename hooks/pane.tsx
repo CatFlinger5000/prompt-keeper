@@ -61,6 +61,8 @@ type ViewAt<At extends PromptView['at']> = Extract<PromptView, { at: At }>
 
 const PAGE = 20
 const TRASH_ROWS = 50
+/** How much of a prompt its form shows. */
+const FORM_LINES = 6
 
 /** Uses a prompt from a press, and says in a toast what came of it. */
 export async function press(
@@ -138,7 +140,7 @@ async function drawList($: EngineInterface, e: PaneInput) {
         <Text dimColor>
           Save the ones you type again and again, then call them with /p and their name.
         </Text>
-        <Box gap={1} flexWrap="wrap">
+        <Box columnGap={1} flexWrap="wrap">
           <Button
             key="new"
             label="New prompt"
@@ -183,7 +185,7 @@ async function drawList($: EngineInterface, e: PaneInput) {
   return (
     <Box flexDirection="column" gap={1}>
       <Box flexDirection="column" gap={gap}>
-        <Box gap={1} flexWrap="wrap">
+        <Box columnGap={1} flexWrap="wrap">
           <Button
             key="new"
             label="New prompt"
@@ -201,12 +203,14 @@ async function drawList($: EngineInterface, e: PaneInput) {
             label="Settings"
             onPress={() => show($, { at: 'settings' })}
           />
-          <Button
-            key="trash"
-            label={`Trash (${trash.length})`}
-            dimColor
-            onPress={() => show($, { at: 'trash', isSure: false })}
-          />
+          {trash.length > 0 && (
+            <Button
+              key="trash"
+              label={`Trash (${trash.length})`}
+              dimColor
+              onPress={() => show($, { at: 'trash', isSure: false })}
+            />
+          )}
         </Box>
         <Input
           key={`search:${form}`}
@@ -229,7 +233,7 @@ async function drawList($: EngineInterface, e: PaneInput) {
             }
           }}
         />
-        <Box gap={2} flexWrap="wrap">
+        <Box columnGap={2} flexWrap="wrap">
           {tags.length > 0 && (
             <Select
               key="tag"
@@ -434,7 +438,7 @@ async function drawEditor($: EngineInterface, e: PaneInput, form: ViewAt<'edit'>
         onSubmit={submit('tags')}
       />
       {form.error !== '' && <Text color="error">{form.error}</Text>}
-      <Box gap={1} flexWrap="wrap">
+      <Box columnGap={1} flexWrap="wrap">
         {form.isRisky ? (
           <Button
             key="save-anyway"
@@ -487,7 +491,7 @@ async function drawEditor($: EngineInterface, e: PaneInput, form: ViewAt<'edit'>
         </Box>
       )}
       {one !== undefined && (
-        <Box gap={1} flexWrap="wrap">
+        <Box columnGap={1} flexWrap="wrap">
           <Button
             key="pin"
             label={one.isPinned ? 'Unpin' : 'Pin to the top'}
@@ -556,6 +560,7 @@ const placeholderOf = (blank: PromptBlank): string => {
 
 async function drawForm($: EngineInterface, e: PaneInput, form: ViewAt<'fill'>) {
   const { Box, Button, Input, Select, Text } = $.ui.resolve(e)
+  const target = await targetNamed($, form.source, form.name)
   const set = async (key: string, typed: string): Promise<void> => {
     await setAnswers($, now => ({ ...now, [key]: typed }))
   }
@@ -564,7 +569,12 @@ async function drawForm($: EngineInterface, e: PaneInput, form: ViewAt<'fill'>) 
 
   return (
     <Box flexDirection="column" gap={1}>
-      <Text weight="semibold">{form.name}</Text>
+      <Box flexDirection="column">
+        <Text weight="semibold">{form.name}</Text>
+        <Text dimColor maxLines={FORM_LINES}>
+          {target?.prompt.text ?? ''}
+        </Text>
+      </Box>
       {form.blanks.map((blank, index) =>
         blank.options.length > 0 ? (
           <Select
@@ -601,7 +611,7 @@ async function drawForm($: EngineInterface, e: PaneInput, form: ViewAt<'fill'>) 
         ),
       )}
       {form.error !== '' && <Text color="error">{form.error}</Text>}
-      <Box gap={1} flexWrap="wrap">
+      <Box columnGap={1} flexWrap="wrap">
         <Button
           key="insert"
           label="Put in the box"
@@ -781,7 +791,7 @@ async function drawTransfer($: EngineInterface, e: PaneInput, at: ViewAt<'transf
           }
         }}
       />
-      <Box gap={1} flexWrap="wrap">
+      <Box columnGap={1} flexWrap="wrap">
         <Button
           key="commands"
           label="Import my Claude Code commands"
@@ -799,7 +809,7 @@ async function drawTransfer($: EngineInterface, e: PaneInput, at: ViewAt<'transf
           void transfer($, 'out', typed)
         }}
       />
-      <Box gap={1} flexWrap="wrap">
+      <Box columnGap={1} flexWrap="wrap">
         <Button
           key="backup"
           label="Save a backup in my home folder"

@@ -105,8 +105,8 @@ export const runsShell = (text: string): boolean => /(^|\s)!`[^`]+`|^```!/m.test
 export const toBackup = (library: PromptLibrary, now: number): string =>
   `${JSON.stringify(
     {
-      app: 'prompt-library',
-      schema: 2,
+      app: 'prompt-keeper',
+      schema: 1,
       exportedAt: new Date(now).toISOString(),
       prompts: library.prompts,
     },

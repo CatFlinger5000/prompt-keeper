@@ -19,7 +19,7 @@ const run = async ($: Engine, command: string, args = '') => {
   return (await $.command.run({ command, args, origin, presentation })).text
 }
 
-test('the prompts of 0.1.0 are there, each with a command', async ($, on) => {
+test('the saved prompts are there, each with a command', async ($, on) => {
   const so = stage(on, { prompts: OLD })
   await begin($)
   expect(so.commands).toEqual([
@@ -69,7 +69,7 @@ test('a blank nothing fills opens the pane, or says how to fill it', async ($, o
   const so = stage(on, { prompts: OLD })
   await begin($)
   expect(await run($, 'p-explain')).toBeUndefined()
-  expect(so.opened).toEqual(['prompt-library'])
+  expect(so.opened).toEqual(['prompt-keeper'])
   expect(so.filled).toEqual([])
   so.without.add('pane')
   expect(await run($, 'p-explain')).toBe(
@@ -268,16 +268,16 @@ test('a backup goes out and comes in', async ($, on) => {
   const so = stage(on, { prompts: OLD })
   await begin($)
   expect(await run($, 'p-export')).toBe(
-    `Saved 3 prompts to ${HOME}/prompt-library-2026-01-02.json.`,
+    `Saved 3 prompts to ${HOME}/prompt-keeper-2026-01-02.json.`,
   )
   expect(await run($, 'p-export')).toMatch(/2026-01-02-2\.json\.$/)
-  expect(await run($, 'p-export', '~/prompt-library-2026-01-02.json')).toMatch(
+  expect(await run($, 'p-export', '~/prompt-keeper-2026-01-02.json')).toMatch(
     /already there/,
   )
   expect(await run($, 'p-export', 'notes.md')).toMatch(/^Give a folder/)
   await run($, 'p-del', 'explain')
   await run($, 'p-save', 'clean-up Changed')
-  expect(await run($, 'p-import', '~/prompt-library-2026-01-02.json')).toBe(
+  expect(await run($, 'p-import', '~/prompt-keeper-2026-01-02.json')).toBe(
     'Added 1 prompt: explain.\nNames already in use, so saved as: clean-up-2.\n1 prompt you already had.',
   )
   expect(so.commands).toContain('p-clean-up-2')

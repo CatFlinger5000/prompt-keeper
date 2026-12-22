@@ -20,7 +20,7 @@ const MAX_TRASH = 50
 export const TRASH_DAYS = 30
 const DAY = 86_400_000
 
-export const EMPTY: PromptLibrary = { schema: 2, prompts: [], trash: [] }
+export const EMPTY: PromptLibrary = { schema: 1, prompts: [], trash: [] }
 
 export const DEFAULT_PREFS: PromptPrefs = {
   sort: 'name',
@@ -132,17 +132,15 @@ export type Opened = {
 }
 
 /**
- * The library from what the store holds: `kept` under `library`, or, where that
- * was never set, `old`, the list of names and texts that 0.1.0 kept.
+ * The library from what the store holds, whatever that is: a prompt that can't be
+ * read is left out, and the rest stays.
  */
-export const openLibrary = (kept: unknown, old: unknown, now: number): Opened => {
+export const openLibrary = (kept: unknown, now: number): Opened => {
   if (kept === undefined || kept === null) {
-    const prompts = readPrompts(old, now)
-
-    return { library: { ...EMPTY, prompts }, isNewer: false, isDamaged: false }
+    return { library: EMPTY, isNewer: false, isDamaged: false }
   }
   const from = isRecord(kept) ? kept : {}
-  if (num(from['schema']) > 2) {
+  if (num(from['schema']) > 1) {
     const prompts = readPrompts(from['prompts'], now)
 
     return { library: { ...EMPTY, prompts }, isNewer: true, isDamaged: false }
@@ -161,7 +159,7 @@ export const openLibrary = (kept: unknown, old: unknown, now: number): Opened =>
     from['prompts'].length !== prompts.length ||
     kepts.length !== trash.length
 
-  return { library: { schema: 2, prompts, trash }, isNewer: false, isDamaged }
+  return { library: { schema: 1, prompts, trash }, isNewer: false, isDamaged }
 }
 
 export const readPrefs = (kept: unknown): PromptPrefs => {

@@ -16,7 +16,7 @@ import type {
 } from '../types'
 import { DEFAULT_PREFS, EMPTY } from './library'
 
-export const PANE = 'prompt-library'
+export const PANE = 'prompt-keeper'
 export const TITLE = 'Prompts'
 
 const FIRST_VIEW: PromptView = { at: 'list' }
@@ -29,34 +29,34 @@ export const NO_FILTER: PromptFilter = {
 }
 export const NO_DRAFT: PromptDraft = { name: '', description: '', tags: '', text: '' }
 
-const library = atom({ plugin: 'prompt-library', key: 'library' } as const, EMPTY, {
-  shape: 'library-2',
+const library = atom({ plugin: 'prompt-keeper', key: 'library' } as const, EMPTY, {
+  shape: 'library-1',
 })
-const project = atom({ plugin: 'prompt-library', key: 'project' } as const, [], {
+const project = atom({ plugin: 'prompt-keeper', key: 'project' } as const, [], {
   shape: 'project-1',
 })
-const prefs = atom({ plugin: 'prompt-library', key: 'prefs' } as const, DEFAULT_PREFS, {
+const prefs = atom({ plugin: 'prompt-keeper', key: 'prefs' } as const, DEFAULT_PREFS, {
   shape: 'prefs-1',
 })
-const view = atom({ plugin: 'prompt-library', key: 'view' } as const, FIRST_VIEW, {
+const view = atom({ plugin: 'prompt-keeper', key: 'view' } as const, FIRST_VIEW, {
   shape: 'view-1',
 })
-const filter = atom({ plugin: 'prompt-library', key: 'filter' } as const, NO_FILTER, {
+const filter = atom({ plugin: 'prompt-keeper', key: 'filter' } as const, NO_FILTER, {
   shape: 'filter-1',
 })
 // What is typed into the open form. No drawing reads these two, so that typing
 // never redraws the field being typed in.
-const draft = atom({ plugin: 'prompt-library', key: 'draft' } as const, NO_DRAFT, {
+const draft = atom({ plugin: 'prompt-keeper', key: 'draft' } as const, NO_DRAFT, {
   shape: 'draft-1',
 })
 const answers = atom(
-  { plugin: 'prompt-library', key: 'answers' } as const,
+  { plugin: 'prompt-keeper', key: 'answers' } as const,
   {},
   {
     shape: 'answers-1',
   },
 )
-const lastSent = atom({ plugin: 'prompt-library', key: 'lastSent' } as const, '')
+const lastSent = atom({ plugin: 'prompt-keeper', key: 'lastSent' } as const, '')
 
 // A drawing that calls a `get` is drawn again when that value is next set.
 
