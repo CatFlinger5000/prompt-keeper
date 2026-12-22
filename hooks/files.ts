@@ -77,7 +77,8 @@ export const fromMarkdown = (
   now: number,
 ): SavedPrompt | undefined => {
   const { settings, body } = splitFrontMatter(content)
-  const name = slug(settings['name'] ?? '') || slug(baseName(path))
+  const base = baseName(path)
+  const name = slug(settings['name'] ?? '') || slug(base) || base
 
   return readPrompt(
     {
@@ -91,13 +92,19 @@ export const fromMarkdown = (
 }
 
 /**
- * A Claude Code command file's text with its numbered arguments as blanks.
- * `$ARGUMENTS` works as it is.
+ * A Claude Code command file's text with its numbered arguments as blanks:
+ * `$0` and `$ARGUMENTS[0]` are the first. `$ARGUMENTS` works as it is, and `\$1`
+ * is a price there.
  */
 export const fromCommand = (text: string): string =>
-  text
-    .replace(/\$ARGUMENTS\[(\d)\]/g, (_, index: string) => `{{arg${Number(index) + 1}}}`)
-    .replace(/(?<![\\$\w])\$([1-9])(?!\d)/g, '{{arg$1}}')
+  text.replace(
+    /\\\$(?=\d)|\$ARGUMENTS\[(\d)\]|(?<![$\w])\$(\d)(?!\d)/g,
+    (_, long?: string, short?: string) => {
+      const index = long ?? short
+
+      return index === undefined ? '$' : `{{arg${Number(index) + 1}}}`
+    },
+  )
 
 /** Whether a command file runs shell commands, which a saved prompt can't. */
 export const runsShell = (text: string): boolean => /(^|\s)!`[^`]+`|^```!/m.test(text)

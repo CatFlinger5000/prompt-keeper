@@ -172,3 +172,34 @@ describe('words typed after a command', () => {
     )
   })
 })
+
+test('a blank named like something every object has is asked like any other', () => {
+  const { parts } = expand('Explain {{constructor}}', () => undefined)
+  expect(fill(parts, {})).toEqual({
+    text: 'Explain {{constructor}}',
+    left: ['constructor'],
+  })
+  expect(share('Button', blanksOf(parts)).values).toEqual({ constructor: 'Button' })
+})
+
+test('quotes come off only when they hold the whole value', () => {
+  const blanks = blanksOf(parse('Compare {{what}}'))
+  const what = (typed: string) => share(typed, blanks).values['what']
+  expect(what('"foo" and "bar"')).toBe('"foo" and "bar"')
+  expect(what('"foo and bar"')).toBe('foo and bar')
+  expect(what('"')).toBe('"')
+})
+
+test('a pair inside quotes is part of the quoted value', () => {
+  const blanks = blanksOf(parse('{{what}} {{file}}'))
+  expect(share('"set file=x in config" b.ts', blanks).values).toEqual({
+    what: 'set file=x in config',
+    file: 'b.ts',
+  })
+  expect(share('file="a b.ts" it', blanks).values).toEqual({ file: 'a b.ts', what: 'it' })
+})
+
+test('two backslashes are one, before a blank', () => {
+  const { text } = fill(parse(String.raw`C:\\{{name}}\a \{{name}}`), { name: 'me' })
+  expect(text).toBe(String.raw`C:\me\a {{name}}`)
+})

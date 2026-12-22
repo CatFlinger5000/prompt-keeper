@@ -5,13 +5,14 @@ import type {
   Register,
 } from 'claude-code'
 
-import { blanksOf, expand, fill, isRequired } from './blanks'
+import { blanksOf, expand, fill, isRequired, valueOf } from './blanks'
 import { looksSecret, openEditor } from './edit'
 import {
   addCommands,
   bringIn,
   change,
   isOwnCommand,
+  load,
   loadProject,
   reason,
   refresh,
@@ -39,6 +40,7 @@ import {
   getLastSent,
   getLibrary,
   getPrefs,
+  park,
   setFilter,
   setLastSent,
   setView,
@@ -170,7 +172,8 @@ async function runUse(
 async function runSave($: EngineInterface, typed: string): Promise<CommandRunResult> {
   const [, first = '', rest = ''] = /^\s*(\S*)\s*([\s\S]*)$/.exec(typed) ?? []
   const name = slug(first)
-  const [, tagged = '', written = ''] = /^((?:#[\w-]+\s*)*)([\s\S]*)$/.exec(rest) ?? []
+  const [, tagged = '', written = ''] =
+    /^((?:#[\w-]+(?:\s+|$))*)([\s\S]*)$/.exec(rest) ?? []
   const text = written.trim() === '' ? await getLastSent($) : written
   if (name === '') {
     return say(
@@ -227,10 +230,13 @@ async function runCommand(
   args: string,
 ): Promise<CommandRunResult> {
   await refresh($)
+  if (['prompts', 'p', 'p-send'].includes(command)) {
+    await loadProject($)
+  }
   switch (command) {
     case 'prompts': {
-      await loadProject($)
       const query = args.trim()
+      await park($)
       await setView($, () => ({ at: 'list' }))
       const form = (await getFilter($)).form + 1
       await setFilter($, () => ({ ...NO_FILTER, query, initial: query, form }))
@@ -263,14 +269,15 @@ async function runCommand(
 }
 
 /**
- * A message with each `;;name` swapped for that prompt. `needs` names a prompt
- * with blanks that nothing here can fill.
+ * A message with each `;;name` swapped for that prompt. `stop` says why it can't
+ * go: a prompt in it has blanks that nothing here can fill, or lacks a piece.
  */
 async function swapInline(
   $: EngineInterface,
   text: string,
-): Promise<{ text: string; needs?: { name: string; labels: string[] } }> {
-  const { prompts } = await getLibrary($)
+): Promise<{ text: string; stop?: string }> {
+  // Read again, for a prompt that another session saved.
+  const { prompts } = await load($)
   let swapped = ''
   let from = 0
   for (const found of text.matchAll(INLINE)) {
@@ -279,16 +286,27 @@ async function swapInline(
     if (one === undefined) {
       continue
     }
-    const { parts } = expand(
+    const { parts, missing } = expand(
       one.text,
       other => prompts.find(own => own.name === other)?.text,
     )
     const values = await fillAuto($, parts)
     const open = blanksOf(parts).filter(
-      blank => isRequired(blank) && values[blank.key] === undefined,
+      blank => isRequired(blank) && valueOf(values, blank.key) === undefined,
     )
     if (open.length > 0) {
-      return { text, needs: { name, labels: open.map(blank => blank.label) } }
+      const labels = open.map(blank => blank.label).join(', ')
+
+      return {
+        text,
+        stop: `the saved prompt ";;${name}" still needs: ${labels}. Fill it in with /p ${name}`,
+      }
+    }
+    if (missing.length > 0) {
+      return {
+        text,
+        stop: `the saved prompt ";;${name}" asks for ${missing.join(', ')}, which could not be put in`,
+      }
     }
     swapped += text.slice(from, found.index) + before + fill(parts, values).text
     from = found.index + whole.length
@@ -298,6 +316,7 @@ async function swapInline(
 }
 
 async function openWith($: EngineInterface, text: string): Promise<void> {
+  await park($)
   await openEditor($, null, { ...NO_DRAFT, text: text.trim() })
   await openPane($)
 }
@@ -349,12 +368,8 @@ export const register: Register = on => {
     let { text } = e
     if (text.includes(';;') && (await getPrefs($)).hasInline) {
       const swapped = await swapInline($, text)
-      if (swapped.needs !== undefined) {
-        const { name, labels } = swapped.needs
-
-        return {
-          drop: `the saved prompt ";;${name}" still needs: ${labels.join(', ')}. Fill it in with /p ${name}`,
-        }
+      if (swapped.stop !== undefined) {
+        return { drop: swapped.stop }
       }
       ;({ text } = swapped)
     }

@@ -80,20 +80,23 @@ export const readPrompt = (one: unknown, now: number): SavedPrompt | undefined =
   if (!isRecord(one)) {
     return undefined
   }
-  const name = slug(str(one['name']) || str(one['title']))
+  const given = str(one['name']) || str(one['title'])
   const text = str(one['text']) || str(one['prompt']) || str(one['content'])
-  if (name === '' || text.trim() === '') {
+  if (text.trim() === '') {
     return undefined
   }
+  // A name with no letter from a to z, such as `обзор`, is told in the description.
+  const name = slug(given)
+  const description = str(one['description']) || (name === '' ? given : '')
   const tags = Array.isArray(one['tags'])
     ? one['tags'].filter(tag => typeof tag === 'string').join(',')
     : str(one['tags'])
   const versions = Array.isArray(one['versions']) ? one['versions'] : []
 
   return {
-    name,
+    name: name || 'prompt',
     text,
-    description: oneLine(str(one['description'])).slice(0, MAX_DESCRIPTION),
+    description: oneLine(description).slice(0, MAX_DESCRIPTION),
     tags: readTags(tags),
     isPinned: one['isPinned'] === true,
     createdAt: num(one['createdAt']) || now,
@@ -159,7 +162,11 @@ export const openLibrary = (kept: unknown, now: number): Opened => {
     from['prompts'].length !== prompts.length ||
     kepts.length !== trash.length
 
-  return { library: { schema: 1, prompts, trash }, isNewer: false, isDamaged }
+  return {
+    library: { schema: 1, prompts, trash: tidyTrash(trash, now) },
+    isNewer: false,
+    isDamaged,
+  }
 }
 
 export const readPrefs = (kept: unknown): PromptPrefs => {
@@ -198,7 +205,8 @@ export const find = <P extends Named>(
 
 /**
  * The prompt a command line names, and what was typed after it. The name may
- * be typed with spaces (`deep review`), so the longest one that fits wins.
+ * be typed with spaces (`deep review`), so the longest one that fits wins. A
+ * word that adds nothing to a name, such as `привет`, is never part of it.
  */
 export const match = <P extends Named>(
   list: readonly P[],
@@ -206,9 +214,16 @@ export const match = <P extends Named>(
 ): { prompt: P; rest: string } | undefined => {
   const line = typed.trim()
   const words = [...line.matchAll(/\S+/g)].slice(0, 8)
-  for (const word of words.toReversed()) {
+  const names: { name: string; end: number }[] = []
+  for (const word of words) {
     const end = word.index + word[0].length
     const name = slug(line.slice(0, end))
+    if (name === (names.at(-1)?.name ?? '')) {
+      break
+    }
+    names.push({ name, end })
+  }
+  for (const { name, end } of names.toReversed()) {
     const prompt = list.find(one => one.name === name)
     if (prompt !== undefined) {
       return { prompt, rest: line.slice(end).trim() }
@@ -444,8 +459,16 @@ export const restore = (
       }
 }
 
-export const emptyTrash = (library: PromptLibrary): PromptLibrary =>
-  library.trash.length === 0 ? library : { ...library, trash: [] }
+/** Drops these from the trash for good, and none that got there since. */
+export const emptyTrash = (
+  library: PromptLibrary,
+  listed: readonly TrashedPrompt[],
+): PromptLibrary => ({
+  ...library,
+  trash: library.trash.filter(
+    one => !listed.some(gone => isSame(one, gone.prompt.name, gone.deletedAt)),
+  ),
+})
 
 export type Merged = {
   library: PromptLibrary

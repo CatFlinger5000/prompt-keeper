@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0-beta.1 (2026-12-21)
+## 0.1.0 (2026-12-21)
 
-The first public beta.
+The first release.
 
 - Save prompts under short names and use them with `/p`, `/p-<name>`, `/p-send` or `;;name` inside a message
 - Blanks with hints, defaults and choices, blanks that fill themselves, and prompts inside prompts

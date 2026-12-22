@@ -64,6 +64,13 @@ export type PromptDraft = {
   text: string
 }
 
+/** An edit that something else took the place of before it was saved. */
+export type ParkedDraft = {
+  name: string | null
+  was: PromptDraft | null
+  draft: PromptDraft
+}
+
 export type PromptSource = 'own' | 'project'
 
 /** What the pane shows. `form` numbers each form, so its fields start fresh. */
@@ -74,6 +81,8 @@ export type PromptView =
       form: number
       /** The prompt being changed; null for a new one. */
       name: string | null
+      /** The prompt as it was saved when the editor opened; null for a new one. */
+      was: PromptDraft | null
       initial: PromptDraft
       error: string
       /** Set once the person was told the text looks like it holds a key. */
@@ -94,7 +103,7 @@ export type PromptView =
       extra: string
       error: string
     }
-  | { at: 'history'; name: string }
+  | { at: 'history'; name: string; was: PromptDraft | null }
   | { at: 'trash'; isSure: boolean }
   | { at: 'transfer'; form: number; note: string }
   | { at: 'settings' }
@@ -118,6 +127,7 @@ declare module 'claude-code' {
       view: Shaped<PromptView>
       filter: Shaped<PromptFilter>
       draft: Shaped<PromptDraft>
+      parked: Shaped<ParkedDraft | null>
       answers: Shaped<Record<string, string>>
       lastSent: string
     }

@@ -3,21 +3,25 @@ import type { EngineInterface } from 'claude-code'
 
 import type { PromptDraft, PromptLibrary, PromptView, SavedPrompt } from '../types'
 import { change, load, reason, syncCommands } from './keep'
-import { freeName, problemWith, readTags, save, slug } from './library'
+import { freeName, goBack, problemWith, readTags, save, slug } from './library'
 import {
   NO_DRAFT,
   getDraft,
   getFilter,
   getLastSent,
   getLibrary,
+  getParked,
   getProject,
   getView,
+  isSameDraft,
   setDraft,
+  setParked,
   setView,
 } from './state'
 import { focusOn, formNumber } from './use'
 
 const IMPROVE_MODEL = 'sonnet'
+const IMPROVE_TOKENS = 16_000
 
 const IMPROVE = `You improve prompts that a person saves and reuses with a coding assistant.
 Rewrite the prompt you are given so that it is clearer, more specific and easier to act on.
@@ -73,23 +77,64 @@ export const draftOf = (one: SavedPrompt): PromptDraft => ({
   text: one.text,
 })
 
-/** Opens the editor on a prompt, or, with no name, on a new one. */
+/**
+ * Opens the editor on a prompt, or, with no name, on a new one. `was` is the
+ * prompt as saved, to tell whether another session changes it meanwhile.
+ */
 export async function openEditor(
   $: EngineInterface,
   name: string | null,
   initial: PromptDraft,
+  was: PromptDraft | null = null,
 ): Promise<void> {
   await setDraft($, () => initial)
   await show($, {
     at: 'edit',
     form: formNumber(),
     name,
+    was,
     initial,
     error: '',
     isRisky: false,
     isBusy: false,
     suggestion: '',
   })
+}
+
+/** Opens the editor on a saved prompt as it is now, in any session. */
+export async function editSaved($: EngineInterface, name: string): Promise<void> {
+  const one = (await load($)).prompts.find(own => own.name === name)
+  if (one === undefined) {
+    $.ui.toast(`"${name}" is not in the library any more.`)
+  } else {
+    await openEditor($, name, draftOf(one), draftOf(one))
+  }
+}
+
+/** Goes on with the edit that was put aside. */
+export async function resume($: EngineInterface): Promise<void> {
+  const held = await getParked($)
+  if (held !== null) {
+    await setParked($, () => null)
+    await openEditor($, held.name, held.draft, held.was)
+  }
+}
+
+/** Puts an earlier text back, in the library and in the editor behind it. */
+export async function bringBack(
+  $: EngineInterface,
+  name: string,
+  text: string,
+): Promise<void> {
+  if (!(await attempt($, (from, now) => goBack(from, name, text, now)))) {
+    return
+  }
+  const one = (await getLibrary($)).prompts.find(own => own.name === name)
+  await setDraft($, typed => ({ ...typed, text }))
+  await setView($, now =>
+    now.at === 'history' && one !== undefined ? { ...now, was: draftOf(one) } : now,
+  )
+  $.ui.toast(`"${name}" is back to that version.`)
 }
 
 /** Starts a new prompt from what stands in the prompt box, if anything does. */
@@ -144,6 +189,19 @@ export async function saveEditor($: EngineInterface, isSure: boolean): Promise<v
 
     return
   }
+  const stored = prompts.find(one => one.name === form.name)
+  if (
+    form.was !== null &&
+    stored !== undefined &&
+    !isSameDraft(draftOf(stored), form.was)
+  ) {
+    const error = `Another session changed "${stored.name}" after you opened it. Save again to put yours over it; the other text stays in its history.`
+    await setView($, now =>
+      now.at === 'edit' ? { ...now, was: draftOf(stored), error } : now,
+    )
+
+    return
+  }
   if (!isSure && (await looksSecret($, typed.text))) {
     await setError(
       $,
@@ -177,7 +235,7 @@ export async function useLastSent($: EngineInterface): Promise<void> {
   const typed = await getDraft($)
   const form = await getView($)
   if (text !== '' && form.at === 'edit') {
-    await openEditor($, form.name, { ...typed, text })
+    await openEditor($, form.name, { ...typed, text }, form.was)
   }
 }
 
@@ -193,6 +251,13 @@ export async function openCopy(
     tags: one.tags.join(', '),
     text: one.text,
   })
+}
+
+/** The open editor's fields as they stand, as a new prompt with a free name. */
+export async function duplicate($: EngineInterface, name: string): Promise<void> {
+  const { prompts } = await getLibrary($)
+  const typed = await getDraft($)
+  await openEditor($, null, { ...typed, name: freeName(prompts, name) })
 }
 
 /** Asks Claude for a better wording. The person decides whether to take it. */
@@ -222,8 +287,16 @@ export async function improve($: EngineInterface): Promise<void> {
       model: IMPROVE_MODEL,
       system: IMPROVE,
       prompt: `<prompt>\n${text}\n</prompt>`,
-      maxTokens: 8000,
+      maxTokens: IMPROVE_TOKENS,
     })
+    if (answer.isAnswered && answer.usage.output_tokens >= IMPROVE_TOKENS) {
+      await settle({
+        suggestion: '',
+        error: 'This prompt is too long to improve at once.',
+      })
+
+      return
+    }
     const better = answer.isAnswered
       ? answer.text.trim().replace(/^<prompt>\s*|\s*<\/prompt>$/g, '')
       : ''
@@ -241,6 +314,6 @@ export async function takeSuggestion($: EngineInterface): Promise<void> {
   const form = await getView($)
   const typed = await getDraft($)
   if (form.at === 'edit' && form.suggestion !== '') {
-    await openEditor($, form.name, { ...typed, text: form.suggestion })
+    await openEditor($, form.name, { ...typed, text: form.suggestion }, form.was)
   }
 }

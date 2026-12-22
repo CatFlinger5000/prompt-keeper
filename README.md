@@ -6,8 +6,6 @@ A [Claude Code mod](https://code.claude.com/docs/en/plugins/mods/overview) for t
 
 It works in the terminal, the desktop app and the VS Code extension.
 
-**This is a beta (0.1 beta 1).** It is tested, but new: keep a backup with `/p-export`, and please [report what breaks](https://github.com/CatFlinger5000/prompt-keeper/issues).
-
 ![The Prompts pane: a searchable list of saved prompts, and the form that fills in a prompt's blanks](docs/pane.png)
 
 ## Install
@@ -84,21 +82,22 @@ Short names work: `/p rev` finds `review` when nothing else starts that way.
 | `{{file: path to the file}}` | The same, with a hint |
 | `{{tone=friendly}}` | A blank that is "friendly" if you leave it empty |
 | `{{size: small \| medium \| large}}` | A choice, starting on the first |
-| `{{prompt:style-rules}}` | Another saved prompt, put in here |
+| `{{prompt:style-rules}}` | Another of your saved prompts, put in here |
 | `{{cursor}}` | Where the caret goes in the prompt box |
 | `$ARGUMENTS` | All the text after the command, as in Claude Code's own command files |
-| `\{{` | Two braces, not a blank |
+| `\{{` | Two braces, not a blank (`\\{{file}}` is a backslash and then a blank) |
 
 These fill themselves when they can: `{{date}}`, `{{time}}`, `{{folder}}`, `{{path}}`, `{{branch}}`, `{{selection}}` (the text you have selected), `{{draft}}` (what is in the prompt box) and `{{reply}}` (Claude's last answer).
 
-After a command, words fill the blanks in order. Use quotes for a value with spaces, or name the blank: `/p review file="my file.ts"`.
+After a command, words fill the blanks in order. Use quotes for a value with spaces, or name the blank: `/p review file="my file.ts"`. Words that no blank takes go under the prompt.
 
 ## In the pane
 
 - **Search** by name, text or `#tag`, and sort by name, last used, most used or newest.
 - **Pin** prompts to the top. A setting puts the pinned ones above the prompt box as buttons.
-- **History** keeps the last 10 versions of a prompt's text. Bring one back with a press.
-- **Trash** keeps deleted prompts for 30 days.
+- **History** keeps up to 10 earlier versions of a prompt's text, fewer when they are very long. Bring one back with a press.
+- **Trash** keeps the last 50 prompts you deleted, for up to 30 days.
+- **Unsaved edits** wait at the top of the list if you open something else halfway.
 - **Improve with Claude** suggests a clearer wording. Nothing changes until you take it. It makes one request to a Sonnet model on your own account.
 
 ## Share prompts with a project
@@ -119,16 +118,16 @@ The file's name is the prompt's name. A project's prompts only ever go in the pr
 ## Your data
 
 - Prompts are kept on your computer, in Claude Code's own plugin data folder. The mod has no server, no analytics and makes no network requests of its own.
-- They are **plain text**, so don't save passwords or keys in them. The mod warns you when a prompt looks like it holds one.
+- They are **plain text**, so don't save passwords or keys in them. The mod warns you when you save a prompt that looks like it holds one.
 - It reads files only from `.claude/prompts` in your project and from what you import: the path you give, or your `.claude/commands` folders. It writes files only when you export, and never over a file that is already there.
-- Two sessions can save at the same moment without losing either change.
+- Two sessions can save at the same moment without losing either change. If another session changed the prompt you are editing, you are told before you save over it.
 
 ## Good to know
 
 - A prompt that starts with `/` or `!`, or mentions an `@file`, goes in the prompt box even when you ask to send it. Claude Code only runs those when you press Enter yourself.
 - Lines like `` !`git status` `` in an imported command file don't run from a saved prompt. The import tells you when it finds one.
 - If another plugin already has a command such as `/p-review`, that one keeps it. `/p review` still works.
-- The first 100 prompts get a command of their own. Settings can limit that to pinned prompts, or turn it off.
+- The 100 prompts you use most get a command of their own. Settings can limit that to pinned prompts, or turn it off.
 
 ## Work on it
 

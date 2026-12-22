@@ -11,24 +11,26 @@ import type {
 import { blanksOf, parse } from './blanks'
 import {
   attempt,
-  draftOf,
+  bringBack,
+  duplicate,
+  editSaved,
   improve,
   openCopy,
   openEditor,
   openNew,
+  resume,
   saveEditor,
   show,
   takeSuggestion,
   useLastSent,
 } from './edit'
 import { toBackup } from './files'
-import { bringIn, savePrefs, syncCommands, takeOut } from './keep'
+import { bringIn, load, savePrefs, syncCommands, takeOut } from './keep'
 import {
   TRASH_DAYS,
   ago,
   count,
   emptyTrash,
-  goBack,
   pin,
   preview,
   remove,
@@ -42,19 +44,22 @@ import {
 import { STARTERS } from './starters'
 import {
   NO_FILTER,
+  getDraft,
   getFilter,
   getLastSent,
   getLibrary,
+  getParked,
   getPrefs,
   getProject,
   getView,
   setAnswers,
   setDraft,
   setFilter,
+  setParked,
   setView,
 } from './state'
 import type { Given, Target } from './use'
-import { finish, focusOn, formNumber, start, targetNamed } from './use'
+import { finish, focusOn, formNumber, isDoublePress, start, targetNamed } from './use'
 
 type PaneInput = RenderInput<'Pane'>
 type ViewAt<At extends PromptView['at']> = Extract<PromptView, { at: At }>
@@ -64,6 +69,9 @@ const TRASH_ROWS = 50
 /** How much of a prompt its form shows. */
 const FORM_LINES = 6
 
+// Presses under way: sending waits until Claude is done with what it is doing.
+const pressed = new Set<string>()
+
 /** Uses a prompt from a press, and says in a toast what came of it. */
 export async function press(
   $: EngineInterface,
@@ -71,7 +79,16 @@ export async function press(
   name: string,
   given: Given,
 ): Promise<void> {
+  const act = `${given.how}:${source}:${name}`
+  if (pressed.has(act)) {
+    $.ui.toast(`"${name}" is already on its way.`)
+
+    return
+  }
+  pressed.add(act)
   try {
+    // Another session may have changed it since this one drew it.
+    await load($)
     const target = await targetNamed($, source, name)
     const outcome =
       target === undefined
@@ -82,6 +99,40 @@ export async function press(
     $.ui.toast(
       `That did not work: ${error instanceof Error ? error.message : String(error)}`,
     )
+  } finally {
+    pressed.delete(act)
+  }
+}
+
+/** The person's prompts and the project's that fit a search, best first. */
+async function matching($: EngineInterface, query: string) {
+  const { prompts } = await getLibrary($)
+  const shared = await getProject($)
+  const { sort } = await getPrefs($)
+  const { tag } = await getFilter($)
+
+  return {
+    found: search(sorted(prompts, sort), query, tag),
+    foundShared: search(
+      shared.filter(one => !prompts.some(own => own.name === one.name)),
+      query,
+      tag,
+    ),
+  }
+}
+
+/** Uses the best match for what stands in the search box. */
+async function useFirst($: EngineInterface, typed: string): Promise<void> {
+  if (await isDoublePress($)) {
+    return
+  }
+  const { found, foundShared } = await matching($, typed)
+  const [first] = found
+  const [firstShared] = foundShared
+  if (first !== undefined) {
+    await press($, 'own', first.name, { how: 'insert', isAsking: true })
+  } else if (firstShared !== undefined) {
+    await press($, 'project', firstShared.name, { how: 'insert', isAsking: true })
   }
 }
 
@@ -132,10 +183,27 @@ async function drawList($: EngineInterface, e: PaneInput) {
   const shared = await getProject($)
   const { sort } = await getPrefs($)
   const { query, initial, tag, page, form } = await getFilter($)
+  const held = await getParked($)
+  const unsaved = held !== null && (
+    <Box columnGap={1} flexWrap="wrap">
+      <Button
+        key="resume"
+        label={`Go on editing ${held.name ?? 'your new prompt'} (not saved)`}
+        onPress={() => resume($)}
+      />
+      <Button
+        key="discard"
+        label="Discard"
+        dimColor
+        onPress={() => setParked($, () => null)}
+      />
+    </Box>
+  )
 
   if (prompts.length === 0 && shared.length === 0) {
     return (
       <Box flexDirection="column" gap={1}>
+        {unsaved}
         <Text>No prompts yet.</Text>
         <Text dimColor>
           Save the ones you type again and again, then call them with /p and their name.
@@ -167,18 +235,11 @@ async function drawList($: EngineInterface, e: PaneInput) {
     )
   }
 
-  const found = search(sorted(prompts, sort), query, tag)
-  const foundShared = search(
-    shared.filter(one => !prompts.some(own => own.name === one.name)),
-    query,
-    tag,
-  )
+  const { found, foundShared } = await matching($, query)
   const pages = Math.max(1, Math.ceil(found.length / PAGE))
   const at = Math.min(page, pages - 1)
   const tags = tagsOf([...prompts, ...shared])
   const isFiltered = query !== '' || tag !== ''
-  const first = found[0]
-  const firstShared = foundShared[0]
   // A terminal has few rows, and its blank lines are whole ones.
   const gap = e.surface === 'terminal' ? 0 : 1
 
@@ -212,6 +273,7 @@ async function drawList($: EngineInterface, e: PaneInput) {
             />
           )}
         </Box>
+        {unsaved}
         <Input
           key={`search:${form}`}
           label="Search"
@@ -222,16 +284,7 @@ async function drawList($: EngineInterface, e: PaneInput) {
           onInput={typed => {
             void setFilter($, now => ({ ...now, query: typed, page: 0 }))
           }}
-          onSubmit={() => {
-            if (first !== undefined) {
-              void press($, 'own', first.name, { how: 'insert', isAsking: true })
-            } else if (firstShared !== undefined) {
-              void press($, 'project', firstShared.name, {
-                how: 'insert',
-                isAsking: true,
-              })
-            }
-          }}
+          onSubmit={typed => useFirst($, typed)}
         />
         <Box columnGap={2} flexWrap="wrap">
           {tags.length > 0 && (
@@ -300,7 +353,7 @@ async function drawList($: EngineInterface, e: PaneInput) {
                     key={`edit:${one.name}`}
                     label="Edit"
                     dimColor
-                    onPress={() => openEditor($, one.name, draftOf(one))}
+                    onPress={() => editSaved($, one.name)}
                   />
                 </Box>
               </Box>
@@ -502,15 +555,16 @@ async function drawEditor($: EngineInterface, e: PaneInput, form: ViewAt<'edit'>
             key="duplicate"
             label="Duplicate"
             dimColor
-            onPress={() => openCopy($, one)}
+            onPress={() => duplicate($, one.name)}
           />
           <Button
             key="copy"
             label="Copy"
             dimColor
             onPress={async pressed => {
+              const { text } = await getDraft($)
               const { isCopied } = await $.ui.copy({
-                text: one.text,
+                text,
                 surface: pressed.surface,
               })
               $.ui.toast(
@@ -522,7 +576,7 @@ async function drawEditor($: EngineInterface, e: PaneInput, form: ViewAt<'edit'>
             key="history"
             label={`History (${one.versions.length})`}
             dimColor
-            onPress={() => show($, { at: 'history', name: one.name })}
+            onPress={() => show($, { at: 'history', name: one.name, was: form.was })}
           />
           <Button
             key="delete"
@@ -605,7 +659,9 @@ async function drawForm($: EngineInterface, e: PaneInput, form: ViewAt<'fill'>) 
             }}
             onSubmit={async typed => {
               await set(blank.key, typed)
-              await finish($, form.how, false)
+              if (!(await isDoublePress($))) {
+                await finish($, form.how, false)
+              }
             }}
           />
         ),
@@ -645,11 +701,13 @@ async function backToList($: EngineInterface): Promise<void> {
 async function backToEditor(
   $: EngineInterface,
   one: SavedPrompt | undefined,
+  was: PromptDraft | null,
 ): Promise<void> {
   if (one === undefined) {
     await backToList($)
   } else {
-    await openEditor($, one.name, draftOf(one))
+    // What was typed before the history was opened is still in the draft.
+    await openEditor($, one.name, await getDraft($), was)
   }
 }
 
@@ -664,7 +722,7 @@ async function drawHistory($: EngineInterface, e: PaneInput, at: ViewAt<'history
     <Box flexDirection="column" gap={1}>
       <Box gap={1} justifyContent="space-between">
         <Text weight="semibold">Earlier versions of {at.name}</Text>
-        <Button key="back" label="Back" onPress={() => backToEditor($, one)} />
+        <Button key="back" label="Back" onPress={() => backToEditor($, one, at.was)} />
       </Box>
       {versions.length === 0 && (
         <Text dimColor>
@@ -678,13 +736,7 @@ async function drawHistory($: EngineInterface, e: PaneInput, at: ViewAt<'history
             <Button
               key={`back:${index}`}
               label="Bring back"
-              onPress={async () => {
-                if (
-                  await attempt($, (from, when) => goBack(from, at.name, old.text, when))
-                ) {
-                  $.ui.toast(`"${at.name}" is back to that version.`)
-                }
-              }}
+              onPress={() => bringBack($, at.name, old.text)}
             />
           </Box>
           <Text dimColor maxLines={6}>
@@ -746,7 +798,7 @@ async function drawTrash($: EngineInterface, e: PaneInput, at: ViewAt<'trash'>) 
             key="empty-sure"
             label={`Delete ${count(trash.length, 'prompt')} for good`}
             onPress={async () => {
-              await attempt($, emptyTrash)
+              await attempt($, from => emptyTrash(from, trash))
               await show($, { at: 'trash', isSure: false })
             }}
           />

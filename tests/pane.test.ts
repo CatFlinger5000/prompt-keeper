@@ -29,7 +29,7 @@ const one = (name: string, text: string, more: object = {}) => ({
   updatedAt: NOW - 1000,
   usedAt: 0,
   uses: 0,
-  versions: [],
+  versions: [] as { text: string; at: number }[],
   ...more,
 })
 const LIBRARY = {
@@ -39,7 +39,7 @@ const LIBRARY = {
     one('explain', 'Explain {{what}} in {{tone=plain}} words, {{size:short|long}}.'),
     one('look', 'What is wrong here?\n{{selection}}', { isPinned: true }),
   ],
-  trash: [],
+  trash: [] as { prompt: { name: string }; deletedAt: number }[],
 }
 
 type Surface = (typeof SURFACES)[number]
@@ -76,8 +76,11 @@ const open = async (
     field,
     type: async (name: string, text: string) =>
       ui.input({ key: await field(name), text, kind: 'change' }),
-    enter: async (name: string, text: string) =>
-      ui.input({ key: await field(name), text }),
+    enter: async (name: string, text: string) => {
+      // Enter counts only a moment after the keys were moved there.
+      await so.clock.advance(500)
+      await ui.input({ key: await field(name), text })
+    },
     has: async (text: string | RegExp) => (await ui.find({ text })) !== undefined,
     names: async () =>
       (await ui.findAll({ type: 'Button' }))
@@ -438,5 +441,189 @@ test('a failed save says so and keeps the form', async ($, on) => {
   await ui.press({ key: 'save' })
   expect(so.toasts.at(-1)).toMatch(/^Not saved: a newer version/)
   expect(await has('New prompt')).toBe(true)
+  await ui.unmount()
+})
+
+test('what is typed in the editor outlasts a look at the history', async ($, on) => {
+  const { so, ui, type, kept } = await open($, on, 'desktop')
+  await ui.press({ key: 'edit:clean-up' })
+  await type('text', 'Half written')
+  await ui.press({ key: 'history' })
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'copy' })
+  expect(so.copied).toEqual(['Half written'])
+  await ui.press({ key: 'save' })
+  expect(kept().prompts.find(each => each.name === 'clean-up')?.text).toBe('Half written')
+  await ui.press({ key: 'edit:clean-up' })
+  await type('text', 'Another way')
+  await ui.press({ key: 'duplicate' })
+  await ui.press({ key: 'save' })
+  expect(kept().prompts.find(each => each.name === 'clean-up-2')?.text).toBe(
+    'Another way',
+  )
+  await ui.unmount()
+})
+
+test('words typed in the box while a form is open are not wiped', async ($, on) => {
+  const { so, ui, enter } = await open($, on, 'desktop', {
+    library: { ...LIBRARY, prompts: [one('better', '{{draft}} for {{who}}')] },
+  })
+  so.box = { text: 'Write it', cursor: 8 }
+  await ui.press({ key: 'use:better' })
+  so.box = { text: 'Write it and more', cursor: 17 }
+  await enter('who', 'Ann')
+  expect(so.box.text).toBe('Write it and more\n\nWrite it for Ann')
+  await ui.unmount()
+})
+
+test('half a suggestion is not offered', async ($, on) => {
+  const { so, ui, has } = await open($, on, 'desktop')
+  so.answerTokens = 16_000
+  await ui.press({ key: 'edit:clean-up' })
+  await ui.press({ key: 'improve' })
+  expect(await has('This prompt is too long to improve at once.')).toBe(true)
+  expect(await ui.find({ key: 'take' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a prompt that waits for Claude goes once, and closes nothing else', async ($, on) => {
+  const { so, ui, type, field } = await open($, on, 'desktop')
+  let free = () => {}
+  so.busy = new Promise(done => {
+    free = done
+  })
+  await ui.press({ key: 'send:explain' })
+  await type('what', 'tides')
+  const sending = ui.press({ key: 'send' })
+  const again = ui.press({ key: 'send' }).catch(() => undefined)
+  for (let tries = 0; tries < 100 && !(await ui.find({ key: 'new' })); tries++) {
+    // The form closes while the prompt still waits.
+  }
+  await ui.press({ key: 'new' })
+  await type('text', 'half written')
+  free()
+  await Promise.all([sending, again])
+  expect(so.sent).toEqual([{ text: 'Explain tides in plain words, short.' }])
+  expect(await field('text')).toMatch(/^text:/)
+  await ui.unmount()
+})
+
+test('a double Enter does not reach what the first one brought up', async ($, on) => {
+  const { so, ui, type, enter, names, field } = await open($, on, 'desktop', {
+    library: { ...LIBRARY, prompts: [one('hello', 'Hello {{who=there}}')] },
+  })
+  await ui.press({ key: 'send:hello' })
+  await ui.input({ key: await field('who'), text: '' })
+  expect(so.sent).toEqual([])
+  await enter('who', 'Ann')
+  expect(so.sent).toEqual([{ text: 'Hello Ann' }])
+  expect(await names()).toEqual(['hello'])
+  await ui.input({ key: await field('search'), text: '' })
+  expect(so.box.text).toBe('')
+  expect(await names()).toEqual(['hello'])
+  await type('search', 'hello')
+  await ui.unmount()
+})
+
+test('two quick presses of Send in the list send once', async ($, on) => {
+  const { so, ui } = await open($, on, 'desktop')
+  let free = () => {}
+  so.busy = new Promise(done => {
+    free = done
+  })
+  const both = [ui.press({ key: 'send:clean-up' }), ui.press({ key: 'send:clean-up' })]
+  free()
+  await Promise.all(both)
+  expect(so.sent).toEqual([{ text: 'Tidy the code.' }])
+  await ui.unmount()
+})
+
+test('a form whose prompt went nowhere is there again', async ($, on) => {
+  const { so, ui, type, field } = await open($, on, 'desktop')
+  so.without.add('box')
+  so.without.add('clipboard')
+  await ui.press({ key: 'use:explain' })
+  await type('what', 'tides')
+  await ui.press({ key: 'insert' })
+  expect((await ui.find({ key: await field('what') }))?.props['value']).toBe('tides')
+  so.without.clear()
+  await ui.press({ key: 'insert' })
+  expect(so.box.text).toBe('Explain tides in plain words, short.')
+  await ui.unmount()
+})
+
+const theirs = (text: string) => ({
+  ...LIBRARY,
+  prompts: LIBRARY.prompts.map(each =>
+    each.name === 'clean-up' ? { ...each, text } : each,
+  ),
+})
+
+test("another session's change is used, and not saved over unasked", async ($, on) => {
+  const { so, ui, type, has, kept } = await open($, on, 'desktop')
+  so.write('library', theirs('Tidy it all.'))
+  await ui.press({ key: 'send:clean-up' })
+  expect(so.sent).toEqual([{ text: 'Tidy it all.' }])
+  so.write('library', theirs('Second.'))
+  await ui.press({ key: 'edit:clean-up' })
+  await type('tags', 'style, mine')
+  so.write('library', theirs('Third.'))
+  await ui.press({ key: 'save' })
+  expect(await has(/^Another session changed "clean-up"/)).toBe(true)
+  const now = () => kept().prompts.find(each => each.name === 'clean-up')
+  expect(now()?.text).toBe('Third.')
+  await ui.press({ key: 'save' })
+  expect(now()).toMatchObject({ text: 'Second.', tags: ['style', 'mine'] })
+  expect(now()?.versions.map(old => old.text)).toEqual(['Third.'])
+  await ui.unmount()
+})
+
+test('an unsaved edit waits when something else takes its place', async ($, on) => {
+  const { ui, type, kept, field } = await open($, on, 'desktop')
+  const command = (name: string, args: string) =>
+    $.command.run({
+      command: name,
+      args,
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: true, columns: 80 },
+    })
+  await ui.press({ key: 'edit:clean-up' })
+  await command('prompts', '')
+  expect(await ui.find({ key: 'resume' })).toBeUndefined()
+  await ui.press({ key: 'edit:clean-up' })
+  await type('text', 'Half written')
+  await command('p', 'explain')
+  await ui.press({ key: 'cancel' })
+  await ui.press({ key: 'resume' })
+  expect((await ui.find({ key: await field('text') }))?.props['value']).toBe(
+    'Half written',
+  )
+  await ui.press({ key: 'save' })
+  expect(kept().prompts.find(each => each.name === 'clean-up')?.text).toBe('Half written')
+  expect(await ui.find({ key: 'resume' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('emptying the trash spares what another session just put there', async ($, on) => {
+  const gone = (name: string) => ({ prompt: one(name, 'x'), deletedAt: NOW - 5 })
+  const { so, ui, kept } = await open($, on, 'desktop', {
+    library: { ...LIBRARY, trash: [gone('a')] },
+  })
+  await ui.press({ key: 'trash' })
+  await ui.press({ key: 'empty' })
+  so.write('library', { ...LIBRARY, trash: [gone('b'), gone('a')] })
+  await ui.press({ key: 'empty-sure' })
+  expect(kept().trash.map(each => each.prompt.name)).toEqual(['b'])
+  await ui.unmount()
+})
+
+test('Enter in the search box goes by what was typed', async ($, on) => {
+  const { so, ui, field } = await open($, on, 'desktop')
+  const key = await field('search')
+  await so.clock.advance(500)
+  await ui.input({ key, text: 'no such words', kind: 'submit' })
+  expect(so.box.text).toBe('')
+  await ui.input({ key, text: 'tidy', kind: 'submit' })
+  expect(so.box.text).toBe('Tidy the code.')
   await ui.unmount()
 })

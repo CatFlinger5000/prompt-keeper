@@ -26,7 +26,7 @@ export type Part =
 const MAX_EXPANDED = 200_000
 const MAX_DEPTH = 5
 
-const TOKEN = /\\\{\{|\{\{([^{}\n]{1,400})\}\}|\$ARGUMENTS\b/g
+const TOKEN = /\\\\(?=\{\{)|\\\{\{|\{\{([^{}\n]{1,400})\}\}|\$ARGUMENTS\b/g
 const LABEL = String.raw`\p{L}[\p{L}\p{N} _-]{0,39}`
 const BLANK = new RegExp(String.raw`^\s*(${LABEL}?)\s*(?:([=:])([\s\S]*))?$`, 'u')
 
@@ -85,6 +85,11 @@ export const parse = (text: string): Part[] => {
 
     if (raw === '\\{{') {
       addText('{{')
+      continue
+    }
+    if (raw === '\\\\') {
+      // `C:\\{{name}}`: a backslash of the text's own, then a blank.
+      addText('\\')
       continue
     }
     if (raw === '$ARGUMENTS') {
@@ -187,6 +192,12 @@ export const blanksOf = (parts: readonly Part[]): PromptBlank[] => {
 export const isRequired = (blank: PromptBlank): boolean =>
   blank.fallback === undefined && blank.key !== 'args'
 
+/** What a blank holds. One may be called `constructor`, so only own keys count. */
+export const valueOf = (
+  values: Readonly<Record<string, string>>,
+  key: string,
+): string | undefined => (Object.hasOwn(values, key) ? values[key] : undefined)
+
 export type Filled = {
   text: string
   /** Where `{{cursor}}` stood, counted in `text`. */
@@ -212,7 +223,7 @@ export const fill = (
       text += part.raw
     } else {
       const { key } = part.blank
-      const value = values[key] ?? blanks.get(key)?.fallback
+      const value = valueOf(values, key) ?? blanks.get(key)?.fallback
       if (value === undefined && key !== 'args') {
         left.add(part.blank.label)
         text += part.raw
@@ -225,10 +236,12 @@ export const fill = (
   return { text, left: [...left], ...(cursor === undefined ? {} : { cursor }) }
 }
 
-const PAIR = /(^|\s)(\p{L}[\p{L}\p{N}_-]*)=("[^"]*"|'[^']*'|\S+)/gu
+// `key=value`, or a quoted run, which is one value with no pairs in it.
+const PAIR =
+  /(^|\s)(?:(\p{L}[\p{L}\p{N}_-]*)=("[^"]*"|'[^']*'|\S+)|(?:"[^"]*"|'[^']*')(?=\s|$))/gu
 
 const unquote = (word: string): string =>
-  /^(["']).*\1$/s.test(word) && word.length > 1 ? word.slice(1, -1) : word
+  /^"[^"]*"$|^'[^']*'$/.test(word) ? word.slice(1, -1) : word
 
 /** Takes the first word, or the first quoted run, off a text. */
 const takeWord = (text: string): [word: string, rest: string] => {
@@ -252,9 +265,9 @@ export const share = (
   const values: Record<string, string> = { ...known }
   const byKey = new Map(blanks.map(one => [one.key, one]))
   let rest = typed
-    .replace(PAIR, (whole, space: string, name: string, value: string) => {
-      const key = blankKey(name)
-      if (!byKey.has(key)) {
+    .replace(PAIR, (whole, space: string, name?: string, value = '') => {
+      const key = blankKey(name ?? '')
+      if (name === undefined || !byKey.has(key)) {
         return whole
       }
       values[key] = unquote(value)
@@ -271,7 +284,7 @@ export const share = (
   if (rest === '') {
     return { values, extra: '' }
   }
-  const open = blanks.filter(one => values[one.key] === undefined)
+  const open = blanks.filter(one => valueOf(values, one.key) === undefined)
   const needed = open.filter(isRequired)
   const targets =
     needed.length > 0

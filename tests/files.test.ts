@@ -67,6 +67,14 @@ describe('Markdown', () => {
     expect(splitFrontMatter('---\nnever closed').body).toBe('---\nnever closed')
   })
 
+  test('a name with no letter from a to z is told in the description', () => {
+    expect(fromMarkdown('notes/обзор.md', 'Текст', 1)).toMatchObject({
+      name: 'prompt',
+      description: 'обзор',
+      text: 'Текст',
+    })
+  })
+
   test('an empty file is no prompt', () => {
     expect(fromMarkdown('a.md', '---\nname: a\n---\n', 1)).toBeUndefined()
   })
@@ -74,8 +82,8 @@ describe('Markdown', () => {
 
 describe('Claude Code commands', () => {
   test('numbered arguments become blanks, prices do not', () => {
-    expect(fromCommand('Fix $1 in $ARGUMENTS[1], $ARGUMENTS, $10, \\$2')).toBe(
-      'Fix {{arg1}} in {{arg2}}, $ARGUMENTS, $10, \\$2',
+    expect(fromCommand('Fix $0 in $1 or $ARGUMENTS[1], $ARGUMENTS, $10, \\$2')).toBe(
+      'Fix {{arg1}} in {{arg2}} or {{arg2}}, $ARGUMENTS, $10, $2',
     )
   })
 

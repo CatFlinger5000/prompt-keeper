@@ -326,3 +326,74 @@ test('a library from a later version is never written over', async ($, on) => {
   await run($, 'p', 'a')
   expect(so.box.text).toBe('A')
 })
+
+test("a project's text never goes out inside one of the person's prompts", async ($, on) => {
+  const so = stage(on, { prompts: [{ name: 'mine', text: 'Do it. {{prompt:theirs}}' }] })
+  so.files.set(`${ROOT}/.claude/prompts/theirs.md`, 'Something nobody has read')
+  await begin($)
+  await run($, 'p-send', 'mine')
+  await so.clock.advance(100)
+  expect(so.sent).toEqual([])
+  expect(so.box.text).toBe('Do it. {{prompt:theirs}}')
+  expect(so.toasts.at(-1)).toMatch(/asks for theirs, which could not be put in/)
+})
+
+test('a project prompt added during the session is found', async ($, on) => {
+  const so = stage(on, { prompts: OLD })
+  await begin($)
+  so.files.set(`${ROOT}/.claude/prompts/ship.md`, 'Ship it')
+  await run($, 'p', 'ship')
+  expect(so.box.text).toBe('Ship it')
+})
+
+test('one bad file does not hide the others', async ($, on) => {
+  const so = stage(on)
+  so.files.set(`${ROOT}/.claude/prompts/good.md`, 'Good')
+  so.files.set(`${ROOT}/.claude/prompts/locked.md`, 'Locked')
+  so.files.set(`${ROOT}/.claude/prompts/node_modules/readme.md`, 'Not a prompt')
+  so.files.set(`${ROOT}/.claude/prompts/huge.md`, 'x'.repeat(200_001))
+  so.locked.add(`${ROOT}/.claude/prompts/locked.md`)
+  await begin($)
+  expect(await run($, 'p')).toMatch(/good: Good$/)
+  expect(await run($, 'p-import', `${ROOT}/.claude/prompts`)).toBe(
+    'Added 1 prompt: good.\n2 files left out: too large, not readable, or past the first 2000.',
+  )
+})
+
+test(';;name finds a prompt that another session saved', async ($, on) => {
+  const so = stage(on, { prompts: OLD })
+  await begin($)
+  so.write('library', { schema: 1, prompts: [{ name: 'new', text: 'New' }], trash: [] })
+  await $.prompt.submit({ text: ';;new', origin: { kind: 'composer' }, wait: false })
+  expect(so.sent.at(-1)?.text).toBe('New')
+})
+
+test('a prompt that lacks a piece is never sent as it is', async ($, on) => {
+  const so = stage(on, { prompts: [{ name: 'a', text: 'A {{prompt:gone}}' }] })
+  await begin($)
+  const origin = { kind: 'composer' } as const
+  const { drop } = await $.prompt.submit({ text: 'Now ;;a', origin, wait: false })
+  expect(drop).toMatch(/asks for gone, which could not be put in/)
+  expect(so.sent).toEqual([])
+})
+
+test('/p-save takes only whole tags off the start', async ($, on) => {
+  const so = stage(on)
+  await begin($)
+  await run($, 'p-save', 'one #123: look into it')
+  await run($, 'p-save', 'two #a #revisión del código')
+  await run($, 'p', 'one')
+  expect(so.box.text).toBe('#123: look into it')
+  so.box = { text: '', cursor: 0 }
+  await run($, 'p', 'two')
+  expect(so.box.text).toBe('#revisión del código')
+})
+
+test('a mention of a file with any name goes by the box', async ($, on) => {
+  const so = stage(on, { prompts: [{ name: 'a', text: 'Read @файл.md' }] })
+  await begin($)
+  await run($, 'p-send', 'a')
+  await so.clock.advance(100)
+  expect(so.sent).toEqual([])
+  expect(so.box.text).toBe('Read @файл.md')
+})

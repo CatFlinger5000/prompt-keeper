@@ -229,7 +229,10 @@ describe('the trash', () => {
     expect(remove(old, 'b', 1 + 31 * DAY).trash.map(one => one.prompt.name)).toEqual([
       'b',
     ])
-    expect(emptyTrash(old).trash).toEqual([])
+    expect(emptyTrash(old, old.trash).trash).toEqual([])
+    // One that another session threw away meanwhile was not on the list shown.
+    const more = remove(old, 'b', 2)
+    expect(emptyTrash(more, old.trash).trash.map(one => one.prompt.name)).toEqual(['b'])
   })
 
   test('deleting what is not there changes nothing', () => {
@@ -284,4 +287,31 @@ test('small words', () => {
   expect(ago(0, 30_000)).toBe('just now')
   expect(ago(0, 3 * 3_600_000)).toBe('3 hours ago')
   expect(ago(0, DAY)).toBe('1 day ago')
+})
+
+test('words that no name can hold stay with the prompt', () => {
+  const list = [{ name: 'translate' }, { name: 'deep-review' }]
+  const rest = (typed: string) => match(list, typed)?.rest
+  expect(rest('translate привет')).toBe('привет')
+  expect(rest('translate 日本語 text')).toBe('日本語 text')
+  expect(rest('deep review ???')).toBe('???')
+  expect(match(list, 'привет')).toBeUndefined()
+  const long = 'x'.repeat(50)
+  expect(match([{ name: long }], `${long} and more`)?.rest).toBe('and more')
+})
+
+test('the trash lets go after 30 days, also when nothing else is deleted', () => {
+  const day = 86_400_000
+  const at = 100 * day
+  const kept = {
+    schema: 1,
+    prompts: [],
+    trash: [29, 31].map(days => ({
+      prompt: { name: `d${days}`, text: 'x' },
+      deletedAt: at - days * day,
+    })),
+  }
+  const { library, isDamaged } = openLibrary(kept, at)
+  expect(library.trash.map(one => one.prompt.name)).toEqual(['d29'])
+  expect(isDamaged).toBe(false)
 })

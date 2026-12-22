@@ -3,7 +3,16 @@ import type { EngineInterface } from 'claude-code'
 
 import type { ProjectPrompt, PromptSource, PromptView, SavedPrompt } from '../types'
 import type { Part } from './blanks'
-import { blanksOf, expand, fill, isAuto, isRequired, share, usage } from './blanks'
+import {
+  blanksOf,
+  expand,
+  fill,
+  isAuto,
+  isRequired,
+  share,
+  usage,
+  valueOf,
+} from './blanks'
 import { lastFolder, localDate, localTime } from './files'
 import { change, reason } from './keep'
 import { count, markUsed } from './library'
@@ -11,9 +20,11 @@ import {
   PANE,
   TITLE,
   getAnswers,
+  getFilter,
   getLibrary,
   getProject,
   getView,
+  park,
   setAnswers,
   setView,
 } from './state'
@@ -56,12 +67,25 @@ export async function openPane($: EngineInterface): Promise<boolean> {
   return isPlaced
 }
 
+/** Milliseconds in which a second Enter still belongs to the first. */
+const DOUBLE_PRESS = 400
+let movedAt = 0
+
+/**
+ * Whether an Enter came right after the keys were moved: the second of a double
+ * press, meant for what was there before and not for the field they are on now.
+ */
+export async function isDoublePress($: EngineInterface): Promise<boolean> {
+  return (await $.clock.now()) - movedAt < DOUBLE_PRESS
+}
+
 /**
  * Puts the keys on something the pane draws, where the pane has them: the
  * button that was pressed is often gone from what is drawn next.
  */
 export async function focusOn($: EngineInterface, key: string): Promise<void> {
   try {
+    movedAt = await $.clock.now()
     await $.ui.focus({ requestId: 'prompt-keeper', key })
   } catch {
     // The pane still works by mouse and by Tab.
@@ -128,38 +152,30 @@ async function partsOf(
   $: EngineInterface,
   target: Target,
 ): Promise<{ parts: Part[]; missing: string[] }> {
-  const project = await getProject($)
-  if (target.source === 'project') {
-    // It can use the project's other prompts, and never one of the person's.
-    return expand(
-      target.prompt.text,
-      name => project.find(one => one.name === name)?.text,
-    )
-  }
-  const { prompts } = await getLibrary($)
+  // A prompt can hold others of its own kind alone: a project's text never ends
+  // up in a prompt that may be sent unseen, and none of the person's in a project's.
+  const others: readonly { name: string; text: string }[] =
+    target.source === 'project' ? await getProject($) : (await getLibrary($)).prompts
 
-  return expand(
-    target.prompt.text,
-    name =>
-      (prompts.find(one => one.name === name) ?? project.find(one => one.name === name))
-        ?.text,
-  )
+  return expand(target.prompt.text, name => others.find(one => one.name === name)?.text)
 }
 
 /**
  * Whether Claude Code has to see this typed: it runs a `/command` and reads an
  * `@file` only in what the person sends from the prompt box.
  */
-const needsBox = (text: string): boolean => /^\s*[/!]|(^|\s)@[\w"./~\\-]/.test(text)
+const needsBox = (text: string): boolean => /^\s*[/!]|(^|\s)@\S/.test(text)
 
 async function putInBox(
   $: EngineInterface,
   name: string,
   text: string,
   cursor: number | undefined,
-  isOverDraft: boolean,
+  draft: string | undefined,
 ): Promise<Outcome> {
   const box = await $.prompt.read()
+  // What `{{draft}}` took in makes way, unless the box has changed since.
+  const isOverDraft = draft !== undefined && box.text.trim() === draft
   const before = isOverDraft ? '' : box.text.slice(0, box.cursor)
   const gap = before === '' || /\s$/.test(before) ? '' : '\n\n'
   const filled = await $.prompt.fill({
@@ -231,14 +247,14 @@ async function deliver(
   how: 'insert' | 'send',
   text: string,
   cursor: number | undefined,
-  isOverDraft: boolean,
+  draft: string | undefined,
 ): Promise<Outcome> {
   const { name } = target.prompt
   let outcome: Outcome
   if (how === 'insert' || target.source === 'project') {
-    outcome = await putInBox($, name, text, cursor, isOverDraft)
+    outcome = await putInBox($, name, text, cursor, draft)
   } else if (needsBox(text)) {
-    outcome = await putInBox($, name, text, cursor, isOverDraft)
+    outcome = await putInBox($, name, text, cursor, draft)
     if (outcome.isDone) {
       outcome.text += ' Press Enter to send it: files and commands only work from there.'
     }
@@ -288,8 +304,10 @@ export async function start(
     ...given.values,
   }
   const typed = given.typed ?? ''
+  // A prompt that lacks a piece is for the person to see first.
+  const how = missing.length > 0 ? 'insert' : given.how
   const { values, extra } = share(typed, blanks, known)
-  const open = blanks.filter(one => values[one.key] === undefined)
+  const open = blanks.filter(one => valueOf(values, one.key) === undefined)
   const isAsking = open.some(isRequired) || (given.isAsking === true && open.length > 0)
   const note =
     missing.length > 0
@@ -299,8 +317,7 @@ export async function start(
   if (!isAsking) {
     const { text, cursor } = fill(parts, values)
     const whole = extra === '' ? text : `${text}\n\n${extra}`
-    const isOverDraft = known['draft'] !== undefined
-    const outcome = await deliver($, target, given.how, whole, cursor, isOverDraft)
+    const outcome = await deliver($, target, how, whole, cursor, valueOf(values, 'draft'))
 
     return { ...outcome, text: outcome.text + note }
   }
@@ -313,13 +330,14 @@ export async function start(
     form: formNumber(),
     name,
     source: target.source,
-    how: target.source === 'project' ? 'insert' : given.how,
+    how: target.source === 'project' ? 'insert' : how,
     blanks: open,
     initial,
     known: values,
     extra,
     error: missing.length > 0 ? note.trim() : '',
   } satisfies PromptView
+  await park($)
   await setView($, () => form)
   if (await openPane($)) {
     await focusOn($, `${open[0]?.key ?? ''}:${form.form}`)
@@ -374,7 +392,26 @@ export async function finish(
 
     return
   }
-  const { parts } = await partsOf($, target)
+  // The form closes before the prompt goes: a second press finds none, and a
+  // prompt that waits for Claude closes nothing the person has opened since.
+  const claim = { isMine: false }
+  await setView($, now => {
+    claim.isMine = now.at === 'fill' && now.form === form.form
+
+    return claim.isMine ? { at: 'list' } : now
+  })
+  if (!claim.isMine) {
+    return
+  }
+  await focusOn($, `search:${(await getFilter($)).form}`)
+  const reopen = async (): Promise<void> => {
+    await setView($, now =>
+      now.at === 'list'
+        ? { ...form, form: formNumber(), initial: given, error: '' }
+        : now,
+    )
+  }
+  const { parts, missing } = await partsOf($, target)
   const values = { ...form.known }
   for (const [key, value] of Object.entries(given)) {
     if (value.trim() !== '') {
@@ -384,13 +421,15 @@ export async function finish(
   const { text, cursor } = fill(parts, values)
   const whole = form.extra === '' ? text : `${text}\n\n${form.extra}`
   try {
-    const isOverDraft = form.known['draft'] !== undefined
-    const outcome = await deliver($, target, how, whole, cursor, isOverDraft)
-    if (outcome.isDone) {
-      await setView($, () => ({ at: 'list' }))
+    const draft = valueOf(form.known, 'draft')
+    const way = missing.length > 0 ? 'insert' : how
+    const outcome = await deliver($, target, way, whole, cursor, draft)
+    if (!outcome.isDone) {
+      await reopen()
     }
     $.ui.toast(outcome.text)
   } catch (error) {
+    await reopen()
     $.ui.toast(`That did not work: ${reason(error)}`)
   }
 }

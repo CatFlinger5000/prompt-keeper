@@ -17,7 +17,13 @@ export type Stage = {
   commands: string[]
   opened: string[]
   files: Map<string, string>
+  /** Files that are there and can't be read. */
+  locked: Set<string>
+  /** While set, a sent prompt waits for it, as one does for a busy Claude. */
+  busy: Promise<void> | undefined
   asked: string[]
+  /** How many tokens Claude's next answer takes. */
+  answerTokens: number
   /** What this session can't do. */
   without: Set<'box' | 'clipboard' | 'pane'>
   taken: Set<string>
@@ -44,7 +50,10 @@ export const stage = (on: On, kept: Kept = {}): Stage => {
     commands: [],
     opened: [],
     files: new Map(),
+    locked: new Set(),
+    busy: undefined,
     asked: [],
+    answerTokens: 1,
     without: new Set(),
     taken: new Set(),
     selection: undefined,
@@ -162,8 +171,9 @@ export const stage = (on: On, kept: Kept = {}): Stage => {
 
     return { isFilled: true }
   })
-  on('prompt.submit', (_, e) => {
+  on('prompt.submit', async (_, e) => {
     so.sent.push({ text: e.text })
+    await so.busy
 
     return { text: e.text }
   })
@@ -176,7 +186,7 @@ export const stage = (on: On, kept: Kept = {}): Stage => {
         text: 'A better prompt for {{file}}',
         usage: {
           input_tokens: 1,
-          output_tokens: 1,
+          output_tokens: so.answerTokens,
           cache_read_input_tokens: 0,
           cache_creation_input_tokens: 0,
         },
@@ -228,7 +238,7 @@ export const stage = (on: On, kept: Kept = {}): Stage => {
     }
   })
   on('fs.read', (_, e) => {
-    const text = so.files.get(plain(e.path))
+    const text = so.locked.has(plain(e.path)) ? undefined : so.files.get(plain(e.path))
 
     return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
   })

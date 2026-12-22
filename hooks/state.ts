@@ -7,6 +7,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type {
+  ParkedDraft,
   ProjectPrompt,
   PromptDraft,
   PromptFilter,
@@ -39,7 +40,7 @@ const prefs = atom({ plugin: 'prompt-keeper', key: 'prefs' } as const, DEFAULT_P
   shape: 'prefs-1',
 })
 const view = atom({ plugin: 'prompt-keeper', key: 'view' } as const, FIRST_VIEW, {
-  shape: 'view-1',
+  shape: 'view-2',
 })
 const filter = atom({ plugin: 'prompt-keeper', key: 'filter' } as const, NO_FILTER, {
   shape: 'filter-1',
@@ -56,6 +57,9 @@ const answers = atom(
     shape: 'answers-1',
   },
 )
+const parked = atom({ plugin: 'prompt-keeper', key: 'parked' } as const, null, {
+  shape: 'parked-1',
+})
 const lastSent = atom({ plugin: 'prompt-keeper', key: 'lastSent' } as const, '')
 
 // A drawing that calls a `get` is drawn again when that value is next set.
@@ -124,6 +128,38 @@ export async function setDraft(
   change: (now: PromptDraft) => PromptDraft,
 ): Promise<void> {
   await update($, draft, change)
+}
+
+export async function getParked($: EngineInterface): Promise<ParkedDraft | null> {
+  return read($, parked)
+}
+
+export async function setParked(
+  $: EngineInterface,
+  change: (now: ParkedDraft | null) => ParkedDraft | null,
+): Promise<void> {
+  await update($, parked, change)
+}
+
+export const isSameDraft = (a: PromptDraft, b: PromptDraft): boolean =>
+  a.name === b.name &&
+  a.description === b.description &&
+  a.tags === b.tags &&
+  a.text === b.text
+
+/**
+ * Puts an unsaved edit aside, for the list to offer again. Called before
+ * something other than the editor's own buttons takes the editor's place.
+ */
+export async function park($: EngineInterface): Promise<void> {
+  const now = await read($, view)
+  if (now.at !== 'edit' && now.at !== 'history') {
+    return
+  }
+  const typed = await read($, draft)
+  if (!isSameDraft(typed, now.was ?? NO_DRAFT)) {
+    await update($, parked, () => ({ name: now.name, was: now.was, draft: typed }))
+  }
 }
 
 export async function getAnswers($: EngineInterface): Promise<Record<string, string>> {

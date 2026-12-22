@@ -16,6 +16,7 @@ import {
 import {
   MAX_TEXT,
   count,
+  freeName,
   merge,
   openLibrary,
   readPrefs,
@@ -29,9 +30,12 @@ const PREFS = 'prefs'
 const DAMAGED = 'library-damaged'
 
 const TRIES = 8
-const MAX_FILES = 200
+const MAX_PROJECT_FILES = 200
+const MAX_IMPORT_FILES = 2000
 const MAX_FILE_SIZE = 200_000
 const MAX_COMMANDS = 100
+/** Folders in a folder that hold no prompts of the person's. */
+const NOT_PROMPTS = /^(?:\.|node_modules$)/
 
 export const reason = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
@@ -101,29 +105,52 @@ export async function savePrefs(
   return next
 }
 
-/** The Markdown files of a folder, and of the folders in it, as path and text. */
+type Folder = { files: { path: string; content: string }[]; skipped: number }
+
+/**
+ * The Markdown files of a folder, and of the folders in it, as path and text.
+ * `skipped` counts the ones that are too large, too many or not readable.
+ */
 async function readFolder(
   $: EngineInterface,
   folder: string,
   depth: number,
-): Promise<{ path: string; content: string }[]> {
-  const files: { path: string; content: string }[] = []
+  most: number,
+): Promise<Folder> {
+  const files: Folder['files'] = []
+  let skipped = 0
   const waiting = [{ folder, depth }]
   for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
-    const entries = await $.fs.list(next.folder)
+    let entries: Awaited<ReturnType<typeof $.fs.list>>
+    try {
+      entries = await $.fs.list(next.folder)
+    } catch (error) {
+      if (next.folder === folder) {
+        throw error
+      }
+      continue
+    }
     for (const entry of entries) {
       const path = join(next.folder, entry.name)
-      if (entry.kind === 'dir' && next.depth > 0) {
+      if (entry.kind === 'dir' && next.depth > 0 && !NOT_PROMPTS.test(entry.name)) {
         waiting.push({ folder: path, depth: next.depth - 1 })
       }
-      const isPrompt = entry.kind === 'file' && /\.(md|markdown)$/i.test(entry.name)
-      if (isPrompt && entry.size <= MAX_FILE_SIZE && files.length < MAX_FILES) {
+      if (entry.kind !== 'file' || !/\.(md|markdown)$/i.test(entry.name)) {
+        continue
+      }
+      if (entry.size > MAX_FILE_SIZE || files.length >= most) {
+        skipped++
+        continue
+      }
+      try {
         files.push({ path, content: await $.fs.read(path) })
+      } catch {
+        skipped++
       }
     }
   }
 
-  return files
+  return { files, skipped }
 }
 
 /** Reads the project's `.claude/prompts`. Most projects have none. */
@@ -132,14 +159,12 @@ export async function loadProject($: EngineInterface): Promise<ProjectPrompt[]> 
   try {
     const now = await $.clock.now()
     const folder = join(join(await $.session.root(), '.claude'), 'prompts')
-    for (const { path, content } of await readFolder($, folder, 1)) {
+    const { files } = await readFolder($, folder, 1, MAX_PROJECT_FILES)
+    for (const { path, content } of files) {
       const one = fromMarkdown(path, content, now)
-      if (
-        one !== undefined &&
-        one.text.length <= MAX_TEXT &&
-        !found.some(other => other.name === one.name)
-      ) {
-        const { name, text, description, tags } = one
+      if (one !== undefined && one.text.length <= MAX_TEXT) {
+        const { text, description, tags } = one
+        const name = freeName(found, one.name)
         found.push({ name, text, description, tags, file: path })
       }
     }
@@ -251,7 +276,7 @@ export async function homeFolder($: EngineInterface): Promise<string> {
   return (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
 }
 
-type Found = { prompts: SavedPrompt[]; tooLong: number; withShell: number }
+type Found = { prompts: SavedPrompt[]; skipped: number; withShell: number }
 
 async function readFiles(
   $: EngineInterface,
@@ -261,15 +286,15 @@ async function readFiles(
 ): Promise<Found> {
   const { kind, size } = await $.fs.stat(path)
   if (kind === 'file' && /\.json$/i.test(path)) {
-    return { prompts: fromBackup(await $.fs.read(path), now), tooLong: 0, withShell: 0 }
+    return { prompts: fromBackup(await $.fs.read(path), now), skipped: 0, withShell: 0 }
   }
   if (kind === 'file' && size > MAX_FILE_SIZE) {
-    return { prompts: [], tooLong: 1, withShell: 0 }
+    return { prompts: [], skipped: 1, withShell: 0 }
   }
-  const files =
+  const { files, skipped }: Folder =
     kind === 'dir'
-      ? await readFolder($, path, 3)
-      : [{ path, content: await $.fs.read(path) }]
+      ? await readFolder($, path, 3, MAX_IMPORT_FILES)
+      : { files: [{ path, content: await $.fs.read(path) }], skipped: 0 }
   const prompts = files.flatMap(file => {
     const one = fromMarkdown(file.path, file.content, now)
 
@@ -280,7 +305,7 @@ async function readFiles(
 
   return {
     prompts,
-    tooLong: 0,
+    skipped,
     withShell: prompts.filter(one => runsShell(one.text)).length,
   }
 }
@@ -300,7 +325,7 @@ export async function bringIn($: EngineInterface, typed: string): Promise<string
   const now = await $.clock.now()
   const home = await homeFolder($)
   const isCommands = typed.trim().toLowerCase() === 'commands'
-  const found: Found = { prompts: [], tooLong: 0, withShell: 0 }
+  const found: Found = { prompts: [], skipped: 0, withShell: 0 }
   if (isCommands) {
     const root = await $.session.root()
     for (const folder of new Set([home, root])) {
@@ -312,12 +337,13 @@ export async function bringIn($: EngineInterface, typed: string): Promise<string
           now,
         )
         found.prompts.push(...more.prompts)
+        found.skipped += more.skipped
         found.withShell += more.withShell
       } catch {
         // No commands folder there.
       }
     }
-    if (found.prompts.length === 0) {
+    if (found.prompts.length + found.skipped === 0) {
       return 'No command files found in .claude/commands, here or in your home folder.'
     }
   } else if (/^\s*[[{]/.test(typed)) {
@@ -331,7 +357,7 @@ export async function bringIn($: EngineInterface, typed: string): Promise<string
     try {
       const more = await readFiles($, path, false, now)
       found.prompts.push(...more.prompts)
-      found.tooLong += more.tooLong
+      found.skipped += more.skipped
       found.withShell += more.withShell
     } catch (error) {
       return `Could not read ${path}: ${reason(error)}`
@@ -339,7 +365,7 @@ export async function bringIn($: EngineInterface, typed: string): Promise<string
   }
 
   const fits = found.prompts.filter(one => one.text.length <= MAX_TEXT)
-  const tooLong = found.tooLong + found.prompts.length - fits.length
+  const tooLong = found.prompts.length - fits.length
   let merged: ReturnType<typeof merge> | undefined
   await change($, from => {
     merged = merge(from, fits)
@@ -356,6 +382,9 @@ export async function bringIn($: EngineInterface, typed: string): Promise<string
     same.length > 0 ? `${count(same.length, 'prompt')} you already had.` : '',
     tooLong > 0
       ? `${count(tooLong, 'prompt')} too long to save (over ${MAX_TEXT} characters).`
+      : '',
+    found.skipped > 0
+      ? `${count(found.skipped, 'file')} left out: too large, not readable, or past the first ${MAX_IMPORT_FILES}.`
       : '',
     found.withShell > 0
       ? `${count(found.withShell, 'prompt')} with !\`command\` lines: those only run in real commands, so edit them out.`
