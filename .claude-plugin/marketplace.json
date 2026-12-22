@@ -1,0 +1,14 @@
+{
+  "name": "claude-prompt-library",
+  "description": "Prompt Library: save the prompts you use often and reuse them from a command, a pane or a right-click",
+  "owner": {
+    "name": "CatFlinger5000"
+  },
+  "plugins": [
+    {
+      "name": "prompt-library",
+      "source": "./",
+      "description": "Save the prompts you use often, fill in their blanks, and put them in the prompt box with a slash command, a pane or a right-click."
+    }
+  ]
+}

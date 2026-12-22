@@ -1,0 +1,396 @@
+// Using a prompt: filling its blanks, then putting it in the box or sending it.
+import type { EngineInterface } from 'claude-code'
+
+import type { ProjectPrompt, PromptSource, PromptView, SavedPrompt } from '../types'
+import type { Part } from './blanks'
+import { blanksOf, expand, fill, isAuto, isRequired, share, usage } from './blanks'
+import { lastFolder, localDate, localTime } from './files'
+import { change, reason } from './keep'
+import { count, markUsed } from './library'
+import {
+  PANE,
+  TITLE,
+  getAnswers,
+  getLibrary,
+  getProject,
+  getView,
+  setAnswers,
+  setView,
+} from './state'
+
+export type Target =
+  { source: 'own'; prompt: SavedPrompt } | { source: 'project'; prompt: ProjectPrompt }
+
+/** Milliseconds a command gets to end before the prompt it asked for is sent. */
+const SEND_LATER = 50
+
+/** What came of using a prompt; `isDone` is false where it went nowhere. */
+export type Outcome = { isDone: boolean; text: string }
+
+/** The person's prompts, then the project's whose names they don't use. */
+export async function targets($: EngineInterface): Promise<Target[]> {
+  const own = (await getLibrary($)).prompts
+  const taken = new Set(own.map(one => one.name))
+  const shared = (await getProject($)).filter(one => !taken.has(one.name))
+
+  return [
+    ...own.map((prompt): Target => ({ source: 'own', prompt })),
+    ...shared.map((prompt): Target => ({ source: 'project', prompt })),
+  ]
+}
+
+export async function targetNamed(
+  $: EngineInterface,
+  source: PromptSource,
+  name: string,
+): Promise<Target | undefined> {
+  const all = await targets($)
+
+  return all.find(one => one.source === source && one.prompt.name === name)
+}
+
+/** Opens the pane, or brings it forward; false where nothing can show it. */
+export async function openPane($: EngineInterface): Promise<boolean> {
+  const { isPlaced } = await $.ui.open({ id: PANE, title: TITLE, focus: true })
+
+  return isPlaced
+}
+
+/**
+ * Puts the keys on something the pane draws, where the pane has them: the
+ * button that was pressed is often gone from what is drawn next.
+ */
+export async function focusOn($: EngineInterface, key: string): Promise<void> {
+  try {
+    await $.ui.focus({ requestId: 'prompt-library', key })
+  } catch {
+    // The pane still works by mouse and by Tab.
+  }
+}
+
+/** What one of the self-filling blanks holds now; undefined where nothing. */
+async function autoValue($: EngineInterface, key: string): Promise<string | undefined> {
+  try {
+    if (key === 'date') return localDate(await $.clock.now())
+    if (key === 'time') return localTime(await $.clock.now())
+    if (key === 'path') return await $.session.cwd()
+    if (key === 'folder') return lastFolder(await $.session.cwd())
+    if (key === 'branch') {
+      const copy = await $.vcs.detect({ path: await $.session.cwd() })
+
+      return copy?.branch ?? undefined
+    }
+    if (key === 'selection') return (await $.ui.selection())?.text
+    if (key === 'draft') return (await $.prompt.read()).text
+    if (key === 'reply') {
+      const rows = await $.session.messages({ last: 60 })
+
+      return 'deny' in rows
+        ? undefined
+        : rows.findLast(one => one.role === 'assistant' && one.text.trim() !== '')?.text
+    }
+  } catch {
+    // It can't be known here, so it is asked like any other blank.
+  }
+
+  return undefined
+}
+
+async function autoValues(
+  $: EngineInterface,
+  keys: readonly string[],
+): Promise<Record<string, string>> {
+  const values: Record<string, string> = {}
+  for (const key of keys) {
+    const value = (await autoValue($, key))?.trim()
+    if (value !== undefined && value !== '') {
+      values[key] = value
+    }
+  }
+
+  return values
+}
+
+/** The self-filling blanks of a prompt, filled. */
+export async function fillAuto(
+  $: EngineInterface,
+  parts: readonly Part[],
+): Promise<Record<string, string>> {
+  return autoValues(
+    $,
+    blanksOf(parts)
+      .map(one => one.key)
+      .filter(isAuto),
+  )
+}
+
+async function partsOf(
+  $: EngineInterface,
+  target: Target,
+): Promise<{ parts: Part[]; missing: string[] }> {
+  const project = await getProject($)
+  if (target.source === 'project') {
+    // It can use the project's other prompts, and never one of the person's.
+    return expand(
+      target.prompt.text,
+      name => project.find(one => one.name === name)?.text,
+    )
+  }
+  const { prompts } = await getLibrary($)
+
+  return expand(
+    target.prompt.text,
+    name =>
+      (prompts.find(one => one.name === name) ?? project.find(one => one.name === name))
+        ?.text,
+  )
+}
+
+/**
+ * Whether Claude Code has to see this typed: it runs a `/command` and reads an
+ * `@file` only in what the person sends from the prompt box.
+ */
+const needsBox = (text: string): boolean => /^\s*[/!]|(^|\s)@[\w"./~\\-]/.test(text)
+
+async function putInBox(
+  $: EngineInterface,
+  name: string,
+  text: string,
+  cursor: number | undefined,
+  isOverDraft: boolean,
+): Promise<Outcome> {
+  const box = await $.prompt.read()
+  const before = isOverDraft ? '' : box.text.slice(0, box.cursor)
+  const gap = before === '' || /\s$/.test(before) ? '' : '\n\n'
+  const filled = await $.prompt.fill({
+    text: gap + text,
+    mode: isOverDraft ? 'replace' : 'insert',
+    ...(cursor === undefined ? {} : { cursor: before.length + gap.length + cursor }),
+  })
+  if (filled.isFilled) {
+    return { isDone: true, text: `"${name}" is in the prompt box.` }
+  }
+  const { isCopied } = await $.ui.copy({ text })
+
+  return isCopied
+    ? { isDone: true, text: `The prompt box is busy, so "${name}" is on the clipboard.` }
+    : {
+        isDone: false,
+        text: `"${name}" could not reach the prompt box. It reads:\n\n${text}`,
+      }
+}
+
+let isInteractive = true
+
+/** Told at the start of a session: a `claude -p` run ends with its command. */
+export const setInteractive = (now: boolean): void => {
+  isInteractive = now
+}
+
+const notSent = (name: string, why: string): string => `"${name}" was not sent: ${why}`
+
+async function sendText(
+  $: EngineInterface,
+  name: string,
+  text: string,
+): Promise<Outcome> {
+  if (!isInteractive) {
+    return {
+      isDone: false,
+      text: `${notSent(name, 'this run has no conversation')}. It reads:\n\n${text}`,
+    }
+  }
+  try {
+    const consent = `Sent the saved prompt "${name}"`
+    const sent = await $.prompt.submit({ text, asUser: true, consent })
+
+    return sent.drop === undefined
+      ? { isDone: true, text: `Sent "${name}".` }
+      : { isDone: false, text: notSent(name, sent.drop) }
+  } catch {
+    // A command may not wait for a turn while its own hook runs, so the prompt
+    // goes out as soon as the command is over.
+    $.clock.after(SEND_LATER, async () => {
+      try {
+        const sent = await $.prompt.submit({ text, asUser: true })
+        if (sent.drop !== undefined) {
+          $.ui.toast(notSent(name, sent.drop))
+        }
+      } catch (error) {
+        $.ui.toast(notSent(name, reason(error)))
+      }
+    })
+
+    return { isDone: true, text: `Sending "${name}"…` }
+  }
+}
+
+async function deliver(
+  $: EngineInterface,
+  target: Target,
+  how: 'insert' | 'send',
+  text: string,
+  cursor: number | undefined,
+  isOverDraft: boolean,
+): Promise<Outcome> {
+  const { name } = target.prompt
+  let outcome: Outcome
+  if (how === 'insert' || target.source === 'project') {
+    outcome = await putInBox($, name, text, cursor, isOverDraft)
+  } else if (needsBox(text)) {
+    outcome = await putInBox($, name, text, cursor, isOverDraft)
+    if (outcome.isDone) {
+      outcome.text += ' Press Enter to send it: files and commands only work from there.'
+    }
+  } else {
+    outcome = await sendText($, name, text)
+  }
+  if (outcome.isDone && target.source === 'own') {
+    try {
+      await change($, (from, now) => markUsed(from, name, now))
+    } catch {
+      // The prompt is where it should be; only its count is behind.
+    }
+  }
+
+  return outcome
+}
+
+export type Given = {
+  how: 'insert' | 'send'
+  /** Words typed after the command. */
+  typed?: string
+  /** Values already known, such as the text a menu was opened on. */
+  values?: Record<string, string>
+  /** Show the form for blanks that have a default too, as a press does. */
+  isAsking?: boolean
+}
+
+/**
+ * Uses a prompt. Where it has blanks nothing fills, the pane asks for them;
+ * where no pane can be shown, the answer says how to give them.
+ */
+export async function start(
+  $: EngineInterface,
+  target: Target,
+  given: Given,
+): Promise<Outcome> {
+  const { name } = target.prompt
+  const { parts, missing } = await partsOf($, target)
+  const blanks = blanksOf(parts)
+  const known = {
+    ...(await autoValues(
+      $,
+      blanks
+        .map(one => one.key)
+        .filter(key => isAuto(key) && given.values?.[key] === undefined),
+    )),
+    ...given.values,
+  }
+  const typed = given.typed ?? ''
+  const { values, extra } = share(typed, blanks, known)
+  const open = blanks.filter(one => values[one.key] === undefined)
+  const isAsking = open.some(isRequired) || (given.isAsking === true && open.length > 0)
+  const note =
+    missing.length > 0
+      ? ` It asks for ${missing.join(', ')}, which could not be put in.`
+      : ''
+
+  if (!isAsking) {
+    const { text, cursor } = fill(parts, values)
+    const whole = extra === '' ? text : `${text}\n\n${extra}`
+    const isOverDraft = known['draft'] !== undefined
+    const outcome = await deliver($, target, given.how, whole, cursor, isOverDraft)
+
+    return { ...outcome, text: outcome.text + note }
+  }
+
+  // A field starts empty and names its default; a choice starts on the first.
+  const initial = Object.fromEntries(open.map(one => [one.key, one.options[0] ?? '']))
+  await setAnswers($, () => initial)
+  const form = {
+    at: 'fill' as const,
+    form: formNumber(),
+    name,
+    source: target.source,
+    how: target.source === 'project' ? 'insert' : given.how,
+    blanks: open,
+    initial,
+    known: values,
+    extra,
+    error: missing.length > 0 ? note.trim() : '',
+  } satisfies PromptView
+  await setView($, () => form)
+  if (await openPane($)) {
+    await focusOn($, `${open[0]?.key ?? ''}:${form.form}`)
+
+    return {
+      isDone: true,
+      text: `"${name}" has ${count(open.length, 'blank')} to fill in.`,
+    }
+  }
+  await setView($, () => ({ at: 'list' }))
+  const labels = open.filter(isRequired).map(one => one.label)
+
+  return {
+    isDone: false,
+    text: `"${name}" needs: ${labels.join(', ')}.\nUse it as: ${usage(name, blanks)}`,
+  }
+}
+
+let forms = 0
+
+/** A number no other form of this conversation has, also after a reload. */
+export const formNumber = (): number => {
+  forms = Math.max(forms + 1, Date.now())
+
+  return forms
+}
+
+/** Uses the prompt whose form is open, with what was typed into it. */
+export async function finish(
+  $: EngineInterface,
+  how: 'insert' | 'send',
+  isAsIs: boolean,
+): Promise<void> {
+  const form = await getView($)
+  if (form.at !== 'fill') {
+    return
+  }
+  const target = await targetNamed($, form.source, form.name)
+  if (target === undefined) {
+    await setView($, () => ({ at: 'list' }))
+    $.ui.toast(`"${form.name}" is not in the library any more.`)
+
+    return
+  }
+  const given = await getAnswers($)
+  const empty = form.blanks.filter(
+    one => isRequired(one) && (given[one.key] ?? '').trim() === '',
+  )
+  if (!isAsIs && empty.length > 0) {
+    const error = `Still empty: ${empty.map(one => one.label).join(', ')}`
+    await setView($, now => (now.at === 'fill' ? { ...now, error } : now))
+
+    return
+  }
+  const { parts } = await partsOf($, target)
+  const values = { ...form.known }
+  for (const [key, value] of Object.entries(given)) {
+    if (value.trim() !== '') {
+      values[key] = value.trim()
+    }
+  }
+  const { text, cursor } = fill(parts, values)
+  const whole = form.extra === '' ? text : `${text}\n\n${form.extra}`
+  try {
+    const isOverDraft = form.known['draft'] !== undefined
+    const outcome = await deliver($, target, how, whole, cursor, isOverDraft)
+    if (outcome.isDone) {
+      await setView($, () => ({ at: 'list' }))
+    }
+    $.ui.toast(outcome.text)
+  } catch (error) {
+    $.ui.toast(`That did not work: ${reason(error)}`)
+  }
+}

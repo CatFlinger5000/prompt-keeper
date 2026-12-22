@@ -1,0 +1,18 @@
+{
+  "name": "prompt-library",
+  "displayName": "Prompt Library",
+  "version": "1.0.0",
+  "description": "Save the prompts you use often, fill in their blanks, and put them in the prompt box with a slash command, a pane or a right-click.",
+  "author": {
+    "name": "CatFlinger5000",
+    "url": "https://github.com/CatFlinger5000"
+  },
+  "homepage": "https://github.com/CatFlinger5000/claude-prompt-library",
+  "repository": "https://github.com/CatFlinger5000/claude-prompt-library",
+  "license": "MIT",
+  "keywords": ["prompts", "templates", "snippets", "slash-commands", "mod"],
+  "engines": {
+    "claude-code": ">=2.1.339"
+  },
+  "types": "./types/index.d.ts"
+}
