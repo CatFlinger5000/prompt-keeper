@@ -122,7 +122,7 @@ The file's name is the prompt's name. A project's prompts only ever go in the pr
 ## Good to know
 
 - A prompt that starts with `/` or `!`, or mentions an `@file`, goes in the prompt box even when you ask to send it. Claude Code only runs those when you press Enter yourself.
-- Imported command files lose their `` !`command` `` lines' effect: those only run in real commands. The import tells you when it finds one.
+- Lines like `` !`git status` `` in an imported command file don't run from a saved prompt. The import tells you when it finds one.
 - If another plugin already has a command such as `/p-review`, that one keeps it. `/p review` still works.
 - The first 100 prompts get a command of their own. Settings can limit that to pinned prompts, or turn it off.
 
